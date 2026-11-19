@@ -61,6 +61,9 @@ def _payload(package, include_internal):
         data.update(
             {
                 "error": package.error,
+                # Resources the build could not obtain. Internal: a steward who
+                # asked for the build needs to know, a visitor does not.
+                "warnings": package.warnings,
                 "task_id": package.task_id,
                 "requested_by": package.requested_by.username if package.requested_by else None,
                 "updated_at": package.updated_at,

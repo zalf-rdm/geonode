@@ -2564,6 +2564,42 @@ ZALF_DOWNLOAD_PACKAGE_TIME_LIMIT = int(os.getenv("ZALF_DOWNLOAD_PACKAGE_TIME_LIM
 # Read timeout for one GeoServer export of a dataset without an original file.
 ZALF_DOWNLOAD_PACKAGE_EXPORT_TIMEOUT = int(os.getenv("ZALF_DOWNLOAD_PACKAGE_EXPORT_TIMEOUT", "3600"))
 
+# --- External data ----------------------------------------------------------
+# Some resources hold only a URL: a document whose content is a `doc_url`, or a
+# resource with an off-site `data` link. Those are fetched into the package so it
+# holds the whole collection and not only its locally stored half. Service
+# endpoints (a harvested WMS layer, an external map layer) are reported in
+# MANIFEST.txt instead -- a GetMap answer is a picture of the data, not the data.
+#
+# With this off, every external source is reported as a reference and nothing
+# leaves the cluster.
+ZALF_DOWNLOAD_EXTERNAL_FETCH = os.getenv("ZALF_DOWNLOAD_EXTERNAL_FETCH", "True").lower() in ("true", "1", "yes")
+# Narrows fetching to these hosts and their subdomains. Empty means any **public**
+# address: loopback, private, link-local, CGNAT and reserved ranges are refused
+# either way, because a fetched file ends up in a world-readable package. An
+# allowlist is additive, never an alternative -- an allowlisted host can still
+# resolve to 10.x or redirect to 169.254.169.254.
+ZALF_DOWNLOAD_EXTERNAL_ALLOWED_HOSTS = [
+    host for host in re.split(r" *[,|;] *", os.getenv("ZALF_DOWNLOAD_EXTERNAL_ALLOWED_HOSTS", "")) if host
+]
+# Ports an external URL may use, so a public hostname cannot be used as a hop to
+# an internal service on 8080 or 9200.
+ZALF_DOWNLOAD_EXTERNAL_ALLOWED_PORTS = [
+    int(port) for port in re.split(r" *[,|;] *", os.getenv("ZALF_DOWNLOAD_EXTERNAL_ALLOWED_PORTS", "80,443")) if port
+]
+# Upper bound for one fetched file (default 1 TiB). An emergency brake rather
+# than the working limit: ZALF_DOWNLOAD_PACKAGE_MAX_BYTES is checked against the
+# package built so far and is what a fetch is really measured against, so raise
+# that one too -- along with the build volume and the task time limit -- before
+# expecting a collection this size to build.
+ZALF_DOWNLOAD_EXTERNAL_MAX_BYTES = int(os.getenv("ZALF_DOWNLOAD_EXTERNAL_MAX_BYTES", str(1024**4)))
+# Connect timeout for one fetch, in seconds. A provider that does not answer must
+# not hold a build slot.
+ZALF_DOWNLOAD_EXTERNAL_CONNECT_TIMEOUT = int(os.getenv("ZALF_DOWNLOAD_EXTERNAL_CONNECT_TIMEOUT", "10"))
+# Read timeout *between chunks*, not for the whole transfer, so it stays small
+# even for a multi-GB file.
+ZALF_DOWNLOAD_EXTERNAL_READ_TIMEOUT = int(os.getenv("ZALF_DOWNLOAD_EXTERNAL_READ_TIMEOUT", "60"))
+
 # Registered even when the feature is off, so packages built earlier stay
 # resolvable (asset admin, deleting a map) and in-flight tasks can drain.
 ASSET_HANDLERS += ["geonode.zalf.s3_assets.S3AssetHandler"]

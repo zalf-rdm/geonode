@@ -36,6 +36,10 @@ OK = "ok"
 READY = "ready"
 PENDING = "pending"
 MISSING = "missing"
+# The package is there and downloadable, but the build could not obtain one or
+# more of the collection's resources -- almost always an external URL. Not in
+# BROKEN: a third-party server being down must not page anyone.
+INCOMPLETE = "incomplete"
 STALE = "stale"
 FAILED = "failed"
 NO_ASSET = "no-asset"
@@ -44,7 +48,7 @@ CORRUPT = "corrupt"
 GONE = "gone"
 UNREACHABLE = "unreachable"
 
-SEVERITY = [OK, READY, PENDING, MISSING, STALE, FAILED, NO_ASSET, MISMATCH, CORRUPT, GONE, UNREACHABLE]
+SEVERITY = [OK, READY, PENDING, MISSING, INCOMPLETE, STALE, FAILED, NO_ASSET, MISMATCH, CORRUPT, GONE, UNREACHABLE]
 
 # What `--fail-on-broken` and the admin page's warning count react to.
 #
@@ -85,6 +89,11 @@ class CheckResult:
     @property
     def is_ok(self):
         return self.status == OK
+
+    @property
+    def needs_a_note(self):
+        """Whether a report should spell out this row's detail and location."""
+        return self.is_broken or self.status == INCOMPLETE or (self.is_ok and bool(self.detail))
 
     def __repr__(self):
         return f"<CheckResult map={self.map_id} {self.status}>"
@@ -228,7 +237,7 @@ def _check_local_asset(package, asset, deep, max_deep_bytes):
     return CheckResult(**row, status=OK, detail="")
 
 
-def check_package(package, deep=False, max_deep_bytes=DEFAULT_MAX_DEEP_BYTES, storage=True):
+def _check_package(package, deep=False, max_deep_bytes=DEFAULT_MAX_DEEP_BYTES, storage=True):
     """
     Validates one package against its storage. Never raises: a storage that
     cannot be reached is reported as UNREACHABLE, since a check that explodes
@@ -286,6 +295,24 @@ def check_package(package, deep=False, max_deep_bytes=DEFAULT_MAX_DEEP_BYTES, st
     except Exception as error:
         logger.exception(f"Validating the download package of map {package.map_id} failed")
         return CheckResult(**row, status=UNREACHABLE, detail=f"{type(error).__name__}: {error}")
+
+
+def check_package(package, deep=False, max_deep_bytes=DEFAULT_MAX_DEEP_BYTES, storage=True):
+    """
+    Validates one package, and reports a build that left resources behind.
+
+    The storage check and the row's own faults are decided by _check_package;
+    this adds the one thing neither can see: a package whose file is perfectly
+    sound but whose build could not obtain part of the collection. That is
+    INCOMPLETE rather than OK, and deliberately not BROKEN -- the download works.
+    """
+    result = _check_package(package, deep=deep, max_deep_bytes=max_deep_bytes, storage=storage)
+    warnings = (package.warnings or "").strip()
+    if result.status in (OK, READY) and warnings:
+        result.status = INCOMPLETE
+        first = warnings.splitlines()[0]
+        result.detail = f"{result.detail}; {first}" if result.detail else first
+    return result
 
 
 def check_packages(packages=None, map_ids=None, include_missing=False, deep=False, max_deep_bytes=None, storage=True):

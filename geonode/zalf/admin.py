@@ -79,7 +79,7 @@ class HomepageSectionAdmin(admin.ModelAdmin):
 
 @admin.register(DownloadPackage)
 class DownloadPackageAdmin(admin.ModelAdmin):
-    list_display = ("map", "state", "size", "built_at", "updated_at")
+    list_display = ("map", "state", "size", "built_at", "updated_at", "incomplete")
     list_filter = ("state",)
     search_fields = ("map__title",)
     readonly_fields = (
@@ -88,6 +88,7 @@ class DownloadPackageAdmin(admin.ModelAdmin):
         "asset",
         "task_id",
         "error",
+        "warnings",
         "size",
         "sha256",
         "built_at",
@@ -102,6 +103,11 @@ class DownloadPackageAdmin(admin.ModelAdmin):
         # Packages are created by building one: the publish workflow, the map's
         # download_package endpoint or the build_download_packages command.
         return False
+
+    @admin.display(boolean=True, description="Incomplete")
+    def incomplete(self, package):
+        """The package is downloadable, but its build could not obtain everything."""
+        return bool(package.warnings)
 
     # -- Validation ---------------------------------------------------------
     #
@@ -148,12 +154,16 @@ class DownloadPackageAdmin(admin.ModelAdmin):
         results = download_package_checks.check_packages(include_missing=True, deep=deep)
         counts = download_package_checks.summarize(results)
         broken = sum(count for status, count in counts.items() if status in download_package_checks.BROKEN)
+        incomplete = counts.get(download_package_checks.INCOMPLETE, 0)
 
         orphans, truncated, orphan_error, dangling = [], False, "", []
         if show_orphans:
+            # Separately: a bucket that cannot be listed must not hide the
+            # dangling assets, which are in the database and cover local
+            # packages as well -- the case where there is no bucket at all.
+            dangling = download_package_checks.find_dangling_assets()
             try:
                 orphans, truncated = download_package_checks.find_orphans()
-                dangling = download_package_checks.find_dangling_assets()
             except RuntimeError as error:
                 orphan_error = str(error)
 
@@ -164,6 +174,7 @@ class DownloadPackageAdmin(admin.ModelAdmin):
             "results": results,
             "counts": counts,
             "broken": broken,
+            "incomplete": incomplete,
             "broken_statuses": sorted(download_package_checks.BROKEN),
             "deep": deep,
             "show_orphans": show_orphans,

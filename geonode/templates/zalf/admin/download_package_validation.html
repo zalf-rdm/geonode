@@ -14,7 +14,8 @@
   .pkgcheck td, .pkgcheck th { vertical-align: top; }
   .pkgcheck .status { font-weight: bold; white-space: nowrap; }
   .pkgcheck .status-ok { color: #2e7d32; }
-  .pkgcheck .status-pending, .pkgcheck .status-missing { color: #8a6d00; }
+  .pkgcheck .status-pending, .pkgcheck .status-missing,
+  .pkgcheck .status-ready, .pkgcheck .status-incomplete { color: #8a6d00; }
   .pkgcheck .status-broken { color: #b71c1c; }
   .pkgcheck .where { font-family: monospace; font-size: 11px; word-break: break-all; color: #555; }
   .pkgcheck .why { font-size: 12px; }
@@ -53,6 +54,8 @@
     {% endfor %}
     {% if broken %}
       <span class="count status status-broken">{{ broken }} need attention</span>
+    {% elif incomplete %}
+      <span class="count status status-incomplete">{{ incomplete }} downloadable but incomplete</span>
     {% else %}
       <span class="count status status-ok">everything available</span>
     {% endif %}
@@ -109,7 +112,8 @@
     {% if orphan_error %}
       <p class="errornote">{{ orphan_error }}</p>
     {% elif not s3_configured %}
-      <p class="note">No bucket is configured, so there is nothing to list.</p>
+      <p class="note">No bucket is configured, so no stored objects were listed; local package assets are
+      still checked below.</p>
     {% else %}
       {% if orphans %}
         <p class="note">Objects under the configured prefix that no asset references. Deleting a package's asset
@@ -133,16 +137,17 @@
         <p class="note">No orphaned objects under the prefix.</p>
       {% endif %}
 
-      {% if dangling %}
-        <h3>Package assets no row references</h3>
-        <p class="note">A rebuild deletes the previous asset; a leftover here means that delete did not complete.
-        Removing the asset under <em>Zalf &rarr; S3 assets</em> also removes its object.</p>
-        <ul>
-          {% for asset in dangling %}
-            <li class="where">asset {{ asset.pk }}: {{ asset.report_location }}</li>
-          {% endfor %}
-        </ul>
-      {% endif %}
+    {% endif %}
+
+    {% if dangling %}
+      <h3>Package assets no row references</h3>
+      <p class="note">A rebuild deletes the previous asset; a leftover here means that delete did not complete.
+      Removing the asset under <em>Zalf &rarr; S3 assets</em> (or Local assets) also removes its stored file.</p>
+      <ul>
+        {% for asset in dangling %}
+          <li class="where">asset {{ asset.pk }}: {{ asset.report_location }}</li>
+        {% endfor %}
+      </ul>
     {% endif %}
   {% endif %}
 

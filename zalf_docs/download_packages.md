@@ -19,6 +19,7 @@ public. See also the change-log row in
 
 - [What a visitor sees](#what-a-visitor-sees)
 - [What goes into a package](#what-goes-into-a-package)
+- [Fetching external data](#fetching-external-data) — and what is only recorded
 - [How a package comes to exist](#how-a-package-comes-to-exist)
 - [Storage](#storage)
 - [Sharing a bucket, and what happens when a map is deleted](#sharing-a-bucket-and-what-happens-when-a-map-is-deleted)
@@ -51,14 +52,19 @@ Every resource linked to the map that **anonymous visitors may download** —
 which, after publication, is exactly what the publication made public. A
 resource restricted again later stays in the package until the next rebuild.
 
-Files come from what GeoNode already keeps:
-
 | source | used for |
 |---|---|
 | the resource's own `LocalAsset` | the importer's original upload of a dataset, a document's file |
-| GeoNode's GeoServer export (WPS `gs:Download`) | only datasets with no original file, e.g. harvested or created before 5.x |
+| GeoNode's GeoServer export (WPS `gs:Download`) | datasets with no original file, e.g. created before 5.x. Never a remote one: GeoServer does not hold it |
+| **fetched from an external URL** | a document whose only content is a `doc_url`, or a resource with an off-site `data` link. See [Fetching external data](#fetching-external-data) |
+| **recorded, not fetched** | service endpoints: a harvested remote dataset, an external layer of the map. A `GetMap` answer is a picture of the data, not the data |
 
-Layout inside the ZIP:
+Per resource the order is: the deposited original, then a fetchable external
+URL, then an export. For a document the URL *is* the content; for a dataset an
+external original is deposited data while an export is a derivative.
+
+Layout inside the ZIP — a fetched file sits in the resource's own folder, so a
+consumer never has to care whether a document's PDF was uploaded or linked:
 
 ```
 datasets/<pk>-<slug>/<original files>
@@ -66,12 +72,38 @@ documents/<pk>-<slug>/<file>
 MANIFEST.txt
 ```
 
-`MANIFEST.txt` records, per file: its path in the archive, the resource it came
-from, its title, whether it is an original or an export, its size and its
-SHA-256. The collection DOI is in the header.
+`MANIFEST.txt` has three sections. Per file: its path in the archive, the
+resource, its title, whether it is an `original`, an `export` or `external`, its
+size, its SHA-256 and — for a fetched file — the URL it came from. Then the
+resources with no downloadable files, the external sources that stay at their
+origin, and anything the build could not obtain, with the reason. The collection
+DOI is in the header.
 
-A build that would produce an empty package fails instead, and one that would
-exceed `ZALF_DOWNLOAD_PACKAGE_MAX_BYTES` fails rather than filling the volume.
+A build that would produce an empty package fails, and one that would exceed
+`ZALF_DOWNLOAD_PACKAGE_MAX_BYTES` fails rather than filling the volume. A single
+resource that cannot be obtained does **not**: it becomes a warning on an
+otherwise ready package, because one unreachable third-party server must not
+deny visitors the rest of the collection. `download_package_status` reports such
+a package as [`incomplete`](#validation).
+
+### Data that stays where it is
+
+| shape | how GeoNode holds it | in the package |
+|---|---|---|
+| document whose only content is a URL | `Document.doc_url` | **fetched** |
+| off-site `data` link on any resource | `Link(link_type="data")`, which is what GeoNode writes for an external document and for an importer-created remote dataset | **fetched** |
+| harvested or remote dataset | `subtype="remote"`, `sourcetype="REMOTE"`, a `Service.base_url` | recorded |
+| external layer of the map | a `MapLayer` with no `dataset`, carrying an `ows_url` | recorded |
+
+The last two are service endpoints, not files. WMS can only return a rendered
+image; WFS `GetFeature` and ArcGIS `query` could return data, but that is a
+protocol client — typename resolution, output format negotiation, CRS, paging —
+and republishing a third party's full feature dump under our DOI is a licensing
+question before it is a technical one. So the manifest names the endpoint and a
+user can fetch it themselves.
+
+An asset-backed link is never treated as external, whatever its `link_type`
+says: its URL is a local one built by the asset handler.
 
 ## How a package comes to exist
 
@@ -91,6 +123,65 @@ Only one build per map runs at a time. A row left in `building` by a worker that
 died may be restarted once the task's time limit has passed; until then a new
 request answers `started: false`. A rebuild links the new asset **before**
 deleting the old one, so a working download is never interrupted.
+
+## Fetching external data
+
+Fetching happens in the Celery worker, and whatever it retrieves ends up in a
+world-readable archive — the same fact as [GeoNode is not an access barrier for
+the bytes](#geonode-is-not-an-access-barrier-for-the-bytes), seen from the other
+side: because a fetched file becomes public, the cluster's own internals must
+never be fetchable. A `doc_url` of `http://169.254.169.254/latest/meta-data/`
+would otherwise be an exfiltration path, not a broken link.
+
+`geonode/zalf/external_data.py` therefore validates every URL before a
+connection is opened, and again at **every redirect hop**. Refused outright:
+
+- anything that is not `http`/`https`;
+- a URL carrying credentials — they would be written into the published manifest;
+- a port outside `ZALF_DOWNLOAD_EXTERNAL_ALLOWED_PORTS` (80 and 443), since
+  otherwise a perfectly public hostname is a hop to an internal service on 9200;
+- `localhost`, this deployment's own names, and anything ending in `.local`,
+  `.svc`, `.cluster.local` or `.internal`;
+- a host that does not resolve, or resolves to **any** address that is not
+  public — loopback, private, link-local, multicast, reserved, unspecified, or
+  carrier-grade NAT;
+- a host outside `ZALF_DOWNLOAD_EXTERNAL_ALLOWED_HOSTS`, when that is set.
+
+An allowlist is **additive, never an alternative**: an allowlisted host can
+still resolve to `10.x` or redirect to `169.254.169.254`, so the address check
+applies in both modes. That is also why the default is empty — a deny-private
+default works on day one, while an allowlist-only feature would package nothing
+until someone edited the environment, and because the build is a background task
+that failure would be silent.
+
+Redirects are followed manually with `allow_redirects=False`. This is the point
+rather than a style choice: a `requests` response hook fires only after urllib3
+has already issued the request to the redirect target, by which time the SSRF
+has happened — discarding the body does not undo a request. At most three hops,
+and a repeated URL is a loop.
+
+The transfer asks for `Accept-Encoding: identity`, because with compression the
+bytes counted against the cap would differ from the bytes written — which is how
+a gzip bomb gets past a size check. A declared `Content-Length` over the cap is
+refused before the body is read, and the count is enforced again while
+streaming, since a server may understate it; an overrun deletes the partial file.
+The filename comes from `Content-Disposition`, else the URL path, else the
+resource id, and is always sanitised — it becomes a ZIP member name.
+
+Once the response headers are in, the connected peer's address is re-checked
+against the same rules, which narrows the window in which a DNS answer could
+change between our lookup and urllib3's. It is best effort: the socket is not
+part of `requests`' public API, so a peer that cannot be read is not a reason to
+fail a fetch, and a residual rebinding window remains.
+
+**GeoNode's own `is_safe_url` is deliberately not reused.** Three reasons:
+`SAFE_URL_CHECK_ENABLED` is a global switch that exists for the upload handlers'
+tests, and a deployment flipping it for an unrelated reason would silently
+disarm the only guard standing here; its check misses carrier-grade NAT
+(`100.64.0.0/10` is neither private nor global, so an or-chain lets it through —
+requiring `is_global` as well closes that); and `is_safe_url_with_redirects`
+validates the chain with `HEAD` and leaves the caller to `GET` it with
+`allow_redirects=True`, which is a time-of-check/time-of-use gap.
 
 ## Storage
 
@@ -269,6 +360,14 @@ ZALF_DOWNLOAD_PACKAGE_BUILD_ROOT=/mnt/volumes/statics/download_packages   # scra
 ZALF_DOWNLOAD_PACKAGE_MAX_BYTES=53687091200   # 50 GiB
 ZALF_DOWNLOAD_PACKAGE_TIME_LIMIT=21600        # Celery time limit, seconds
 ZALF_DOWNLOAD_PACKAGE_EXPORT_TIMEOUT=3600     # read timeout of one GeoServer export
+
+# --- External data ---
+ZALF_DOWNLOAD_EXTERNAL_FETCH=True             # False: record external sources, fetch nothing
+ZALF_DOWNLOAD_EXTERNAL_ALLOWED_HOSTS=         # empty = any *public* host; narrows to these and their subdomains
+ZALF_DOWNLOAD_EXTERNAL_ALLOWED_PORTS=80,443
+ZALF_DOWNLOAD_EXTERNAL_MAX_BYTES=1099511627776  # 1 TiB, one file
+ZALF_DOWNLOAD_EXTERNAL_CONNECT_TIMEOUT=10
+ZALF_DOWNLOAD_EXTERNAL_READ_TIMEOUT=60        # between chunks, not for the whole transfer
 ```
 
 Notes that have bitten us:
@@ -286,6 +385,16 @@ Notes that have bitten us:
 - **`ZALF_DOWNLOAD_S3_PUBLIC=True` needs a bucket policy**, not a canned ACL:
   the handler sets no ACL, because support for them varies across S3-compatible
   providers.
+- **An empty `ZALF_DOWNLOAD_EXTERNAL_ALLOWED_HOSTS` means *any publicly
+  resolvable host*, not *none*.** Private, loopback, link-local, CGNAT and
+  reserved addresses are refused either way; the list only narrows further. See
+  [Fetching external data](#fetching-external-data).
+- **`ZALF_DOWNLOAD_EXTERNAL_MAX_BYTES` is an emergency brake, not the working
+  limit.** A fetch is measured against whatever is left of
+  `ZALF_DOWNLOAD_PACKAGE_MAX_BYTES`, so at the 1 TiB default the package cap is
+  what actually stops a download. Raise that one too — along with the build
+  volume and `ZALF_DOWNLOAD_PACKAGE_TIME_LIMIT` — before expecting a collection
+  that size to build.
 - Every variable is commented in `geonode/settings.py`; this table is the
   deployment view of the same block.
 
@@ -341,7 +450,7 @@ there. See [Validation](#validation) for what each status means.
 | option | meaning |
 |---|---|
 | `--map ID [ID …]` | these maps only |
-| `--state STATUS [STATUS …]` | only packages in these states (`ok`, `ready`, `pending`, `missing`, `stale`, `failed`, `no-asset`, `mismatch`, `corrupt`, `gone`, `unreachable`) |
+| `--state STATUS [STATUS …]` | only packages in these states (`ok`, `ready`, `pending`, `missing`, `incomplete`, `stale`, `failed`, `no-asset`, `mismatch`, `corrupt`, `gone`, `unreachable`) |
 | `--broken-only` | only the rows needing attention |
 | `--db-only` | do not ask the storage: the recorded build state alone. Fast, and works with no credentials |
 | `--deep` | download each package, read its ZIP and compare its sha256 with the build's |
@@ -368,6 +477,14 @@ printed, so a filtered listing still gives you the totals. Checks are
 read-only: nothing here builds, deletes or rewrites. Rebuild whatever it flags
 with `build_download_packages --map <ID>`.
 
+**An `incomplete` package is downloadable.** Its file is sound; what is missing
+is a resource *inside* it, almost always an external URL that could not be
+fetched. The reason is on the row and in the package's `MANIFEST.txt`, and the
+`DownloadPackage` row keeps it in `warnings`, so nobody has to download 50 GB to
+find out. `--fail-on-broken` deliberately ignores it: a third-party server being
+down is not a repository fault and must not page anyone. Rebuilding is worth a
+try once the provider is back.
+
 **`--db-only` reports `ready`, never `ok`.** The distinction is deliberate:
 `ok` means the object was found and its size matches what the build wrote,
 while `ready` means only that the row says so and nothing checked. Use it when
@@ -384,9 +501,11 @@ answer 404 if the map is not visible to the caller.
 
 **GET** returns `{enabled, state, ready, asset_id, download_url, size, sha256,
 built_at}`. `state` is `null` before the first build, then `pending`,
-`building`, `ready` or `failed`. Data stewards also see `error`, `task_id`,
-`requested_by` and `updated_at`. The previous package stays downloadable while a
-rebuild runs.
+`building`, `ready` or `failed`. Data stewards also see `error`, `warnings`,
+`task_id`, `requested_by` and `updated_at` — `warnings` names the resources the
+build could not obtain, and is internal because the steward who asked for the
+build needs it and a visitor does not. The previous package stays downloadable
+while a rebuild runs.
 
 `enabled` is `false` while the feature is switched off, with an empty state; the
 client hides its buttons on that.
@@ -430,6 +549,9 @@ buttons for the deep check and the orphan listing. Validation deliberately never
 runs on the changelist itself: one request per row to the bucket would make the
 list as slow as the bucket is far away, and unusable when it cannot be reached.
 
+The changelist's **Incomplete** column flags a package whose build left a
+resource behind; the row's read-only `warnings` field says which and why.
+
 **Zalf → S3 assets** lists the stored objects themselves — bucket, key, size
 and owner — and is where a dangling asset is removed; deleting a row there
 removes the object from the bucket too. Rows are read-only otherwise: one
@@ -456,6 +578,7 @@ Statuses, least to most urgent:
 | `ready` | `--db-only` only: the build recorded a package and nothing checked the storage. Not the same claim as `ok` |
 | `pending` | a build is queued or running. Not a fault |
 | `missing` | a published collection that never had a package (`--missing` only). Build it with `build_download_packages --missing-only` |
+| `incomplete` | the package is there and downloadable, but the build could not obtain one or more resources — see the row's reason and `warnings`. **Not** counted as broken |
 | `stale` | still `pending`/`building` past `ZALF_DOWNLOAD_PACKAGE_TIME_LIMIT`: the worker died. A rebuild may be requested |
 | `failed` | the build itself failed; the last line of its error is shown |
 | `no-asset` | the row says `ready` but no asset is linked — the asset was deleted under it |
@@ -574,6 +697,8 @@ manage.py download_package_status 2>/dev/null | grep -v fitz
 |---|---|
 | build fails with *no publicly downloadable files* | the linked resources are not published, only the map is. The package holds what the publication made public |
 | the row sits in `building` forever | the worker died. After `ZALF_DOWNLOAD_PACKAGE_TIME_LIMIT` it may be rebuilt; `download_package_status` reports it as `stale` |
+| a package is `incomplete` | the build could not obtain a resource. Read `warnings` on the row (`manage.py download_package_status --map <ID>`, or the admin's Incomplete column); usually a provider that was down or an external URL that was refused. Rebuild once it is reachable |
+| every external fetch is refused | the worker has no egress, or `ZALF_DOWNLOAD_EXTERNAL_ALLOWED_HOSTS` does not list the provider. If the URL is an internal one, the fix is the resource's URL, not the allowlist — an internal address is refused on purpose |
 | the state endpoint answers `enabled: false` | `ZALF_DOWNLOAD_PACKAGE_ENABLED` is off in that environment |
 | the download 404s although the state is `ready` | the object is gone. `download_package_status` says `gone`; rebuild it |
 | the browser saves the ZIP under a random name | the object has no `attachment` content disposition — it was not uploaded by this handler. Rebuild it |
@@ -591,7 +716,8 @@ because visitors' downloads are failing too.
 
 | file | holds |
 |---|---|
-| `geonode/zalf/download_packages.py` | building: resource selection, export fallback, the ZIP, `MANIFEST.txt`, `request_build`, `run_build`, `is_enabled` |
+| `geonode/zalf/download_packages.py` | building: resource selection, `can_export`, `_resource_files`, the ZIP, `MANIFEST.txt`, `request_build`, `run_build`, `is_enabled` |
+| `geonode/zalf/external_data.py` | external URLs: `assert_safe_url`, `fetch`, `external_sources`, `map_layer_sources` |
 | `geonode/zalf/download_package_checks.py` | validation: `check_package`, `check_packages`, `find_orphans`, `find_dangling_assets` |
 | `geonode/zalf/s3_assets.py` | `S3AssetHandler`, `S3AssetDownloadHandler`, `s3_client` |
 | `geonode/zalf/models.py` | `DownloadPackage`, `S3Asset` |
@@ -599,7 +725,7 @@ because visitors' downloads are failing too.
 | `geonode/zalf/api/download_package_views.py` | the two endpoints |
 | `geonode/zalf/admin.py` | the changelist, both actions, the validation page |
 | `geonode/templates/zalf/admin/` | the changelist override and the validation page |
-| `geonode/zalf/tests/test_download_packages.py` | the whole feature, 78 tests |
+| `geonode/zalf/tests/test_download_packages.py` | the whole feature, 132 tests |
 
 Client side (`geonode-mapstore-client`):
 `js/plugins/PublishDataCollection.jsx` (the dialog checkbox and the steward

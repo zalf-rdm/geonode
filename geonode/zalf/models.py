@@ -456,6 +456,11 @@ class DownloadPackage(models.Model):
     asset = models.ForeignKey("assets.Asset", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     task_id = models.CharField(max_length=255, blank=True, default="")
     error = models.TextField(blank=True, default="")
+    # Resources the build could not obtain, one per line, on a package that is
+    # otherwise ready. Distinct from `error`, which means the build failed and
+    # drives the "failed" state; nobody should have to download 50 GB to find
+    # out why a resource is missing.
+    warnings = models.TextField(blank=True, default="")
     size = models.BigIntegerField(null=True, blank=True)
     sha256 = models.CharField(max_length=64, blank=True, default="")
     built_at = models.DateTimeField(null=True, blank=True)

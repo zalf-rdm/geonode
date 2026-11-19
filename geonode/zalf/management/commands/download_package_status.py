@@ -118,9 +118,10 @@ class Command(BaseCommand):
             # The location and the reason only earn lines when there is something
             # to say. A healthy row is explained by its status; a clean check
             # leaves no detail, so a detail on an `ok` row is a real note (wrong
-            # content type, or what --deep verified). --db-only's "the storage was
-            # not asked" is stated once in the footer rather than on every row.
-            if result.is_broken or (result.is_ok and result.detail):
+            # content type, or what --deep verified), and an `incomplete` row
+            # always has one. --db-only's "the storage was not asked" is stated
+            # once in the footer rather than on every row.
+            if result.needs_a_note:
                 if result.location:
                     self.stdout.write(f"{'':>8}{result.location}")
                 if result.detail:
@@ -150,13 +151,20 @@ class Command(BaseCommand):
     def _report_orphans(self):
         from django.conf import settings
 
+        from geonode.zalf.s3_assets import s3_configured
+
         try:
             orphans, truncated = checks.find_orphans()
         except RuntimeError as error:
             raise CommandError(str(error))
 
         self.stdout.write("")
-        if not settings.ZALF_DOWNLOAD_S3_PREFIX.strip("/"):
+        if not s3_configured():
+            # Otherwise this reads as "the bucket is clean" when no bucket was
+            # asked at all. Dangling assets below are still worth reporting:
+            # local packages are exactly the no-bucket case.
+            self.stdout.write("No bucket is configured, so no stored objects were listed")
+        elif not settings.ZALF_DOWNLOAD_S3_PREFIX.strip("/"):
             # With no prefix the listing is the whole bucket. Fine for a bucket
             # of its own, dangerous in a shared one -- everything else in it
             # looks like an orphan, and the advice below is to delete orphans.
@@ -180,7 +188,7 @@ class Command(BaseCommand):
                     f"{orphan['last_modified']:%Y-%m-%d %H:%M}"
                 )
             self.stdout.write(f"{'':>8}Delete them with s3cmd once you have confirmed what they are.")
-        else:
+        elif s3_configured():
             self.stdout.write("No orphaned objects under the prefix")
 
         dangling = checks.find_dangling_assets()
@@ -190,6 +198,8 @@ class Command(BaseCommand):
             )
             for asset in dangling:
                 self.stdout.write(f"{'':>8}asset {asset.pk}: {asset.report_location}")
-            self.stdout.write(f"{'':>8}Delete them under Zalf > S3 assets, which removes the object too.")
+            self.stdout.write(
+                f"{'':>8}Delete them under Zalf > S3 assets (or Local assets), which removes the file too."
+            )
         else:
             self.stdout.write("No dangling package assets")
