@@ -121,7 +121,9 @@ def connect():
     signals.post_delete.connect(refresh_orphaned_series, sender=Dataset, dispatch_uid="zalf_refresh_orphaned_series")
 
     # Linked resources (documents in particular) are series members too.
-    signals.post_save.connect(refresh_linked_series_map, sender=LinkedResource, dispatch_uid="zalf_refresh_linked_series")
+    signals.post_save.connect(
+        refresh_linked_series_map, sender=LinkedResource, dispatch_uid="zalf_refresh_linked_series"
+    )
     signals.post_delete.connect(
         refresh_linked_series_map, sender=LinkedResource, dispatch_uid="zalf_refresh_linked_series_delete"
     )

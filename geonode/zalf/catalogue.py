@@ -130,10 +130,9 @@ def series_member_resources(map_obj):
     from geonode.base.models import LinkedResource, ResourceBase
 
     datasets = series_member_datasets(map_obj)
-    document_ids = (
-        LinkedResource.objects.filter(source=map_obj, target__resource_type__in=NON_GEOGRAPHIC_RESOURCE_TYPES)
-        .values_list("target_id", flat=True)
-    )
+    document_ids = LinkedResource.objects.filter(
+        source=map_obj, target__resource_type__in=NON_GEOGRAPHIC_RESOURCE_TYPES
+    ).values_list("target_id", flat=True)
     documents = ResourceBase.objects.filter(Q(pk__in=document_ids), is_published=True)
 
     return list(datasets) + list(documents.order_by("pk"))
