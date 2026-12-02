@@ -79,6 +79,9 @@ from geonode.base.models import (
     LinkedResource,
     GeoKeyword,
     ResearchDomain,
+    RelatedIdentifier,
+    RelatedIdentifierType,
+    RelationType,
 )
 
 from geonode.layers.models import Dataset
@@ -753,6 +756,7 @@ class BaseApiTests(APITestCase):
                 "layer_name": geo_keyword.layer_name,
                 "gid": geo_keyword.gid,
                 "name": geo_keyword.name,
+                "geometry": None,
             }
         ]
         research_domain = ResearchDomain.objects.create(
@@ -803,12 +807,17 @@ class BaseApiTests(APITestCase):
 
     def test_admin_can_provision_geo_keyword(self):
         self.assertTrue(self.client.login(username="admin", password="admin"))
+        geometry = {
+            "type": "MultiPolygon",
+            "coordinates": [[[[-41, -9], [-40, -9], [-40, -8], [-41, -9]]]],
+        }
         payload = {
             "source": "GADM",
             "level": 1,
             "layer_name": "gid_1",
             "gid": "BRA.17_1",
             "name": "Pernambuco",
+            "geometry": geometry,
         }
 
         response = self.client.post(
@@ -818,7 +827,22 @@ class BaseApiTests(APITestCase):
         )
 
         self.assertEqual(response.status_code, 201, response.data)
-        self.assertTrue(GeoKeyword.objects.filter(source="GADM", gid="BRA.17_1").exists())
+        keyword = GeoKeyword.objects.get(source="GADM", gid="BRA.17_1")
+        self.assertIsNotNone(keyword.geometry)
+
+        replacement = {
+            "type": "MultiPolygon",
+            "coordinates": [[[[-42, -10], [-41, -10], [-41, -9], [-42, -10]]]],
+        }
+        response = self.client.patch(
+            reverse("geo_keywords-detail", kwargs={"pk": keyword.pk}),
+            data={"geometry": replacement},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        keyword.refresh_from_db()
+        self.assertAlmostEqual(keyword.geometry.extent[0], -42)
 
     def test_admin_can_provision_research_domain(self):
         self.assertTrue(self.client.login(username="admin", password="admin"))
@@ -1017,36 +1041,38 @@ class BaseApiTests(APITestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data), 5)
-        self.assertEqual(response.data["total"], 26)
+        # Spatial search only returns resources with a reliable extent (or a
+        # matching GADM boundary); global and placeholder extents are ignored.
+        self.assertEqual(response.data["total"], 14)
         # Pagination
-        self.assertEqual(len(response.data["resources"]), 26)
+        self.assertEqual(len(response.data["resources"]), 14)
 
         response = self.client.get(
             f"{url}?page_size=26&extent=0,0,100,100&filter{{metadata_only}}=false", format="json"
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data), 5)
-        self.assertEqual(response.data["total"], 26)
+        self.assertEqual(response.data["total"], 14)
         # Pagination
-        self.assertEqual(len(response.data["resources"]), 26)
+        self.assertEqual(len(response.data["resources"]), 14)
 
         response = self.client.get(
             f"{url}?page_size=26&extent=-10,-10,-1,-1&filter{{metadata_only}}=false", format="json"
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data), 5)
-        self.assertEqual(response.data["total"], 12)
+        self.assertEqual(response.data["total"], 0)
         # Pagination
-        self.assertEqual(len(response.data["resources"]), 12)
+        self.assertEqual(len(response.data["resources"]), 0)
 
         # Extent Filter: Crossing Dateline
         extent = "-180.0000,56.9689,-162.5977,70.7435,155.9180,56.9689,180.0000,70.7435"
         response = self.client.get(f"{url}?page_size=26&extent={extent}&filter{{metadata_only}}=false", format="json")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(len(response.data), 5)
-        self.assertEqual(response.data["total"], 12)
+        self.assertEqual(response.data["total"], 0)
         # Pagination
-        self.assertEqual(len(response.data["resources"]), 12)
+        self.assertEqual(len(response.data["resources"]), 0)
 
     def test_sort_resources(self):
         """
@@ -4556,3 +4582,60 @@ class MapCachingTest(GeoNodeBaseTestSupport):
         # Check that the permissions in the layers are the same
         for layer1, layer2 in zip(data1["map"]["maplayers"], data2["map"]["maplayers"]):
             self.assertEqual(layer1["dataset"]["perms"], layer2["dataset"]["perms"])
+
+
+class RelatedIdentifierApiTests(GeoNodeBaseTestSupport):
+    """Setting related identifiers through the resource API, see #784."""
+
+    def setUp(self):
+        super().setUp()
+        self.dataset = create_single_dataset("dataset_for_related_identifier")
+        # "label" is the primary key on both models and initial_data.json already
+        # ships "DOI" and "IsSourceOf", so creating them outright is a PK clash.
+        self.identifier_type, _ = RelatedIdentifierType.objects.get_or_create(
+            label="DOI", defaults={"description": "DOI"}
+        )
+        self.relation_type, _ = RelationType.objects.get_or_create(
+            label="IsSourceOf", defaults={"description": "IsSourceOf"}
+        )
+        self.url = reverse("base-resources-detail", kwargs={"pk": self.dataset.pk})
+        self.assertTrue(self.client.login(username="admin", password="admin"))
+
+    def _payload(self, identifier):
+        return json.dumps(
+            {
+                "related_identifier": [
+                    {
+                        "related_identifier": identifier,
+                        "related_identifier_type": {"label": self.identifier_type.label},
+                        "relation_type": {"label": self.relation_type.label},
+                    }
+                ]
+            }
+        )
+
+    def test_unknown_related_identifier_is_created_and_attached(self):
+        """A related identifier the catalogue has not seen before used to be built
+        unsaved, which made the m2m assignment fail with a 500 at save time."""
+        identifier = "10.1016/j.advwatres.2010.08.002"
+        self.assertFalse(RelatedIdentifier.objects.filter(related_identifier=identifier).exists())
+
+        response = self.client.patch(self.url, data=self._payload(identifier), content_type="application/json")
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(1, RelatedIdentifier.objects.filter(related_identifier=identifier).count())
+        self.assertEqual([identifier], [r.related_identifier for r in self.dataset.related_identifier.all()])
+
+    def test_known_related_identifier_is_reused(self):
+        identifier = "10.5194/hess-22-4401-2018"
+        existing = RelatedIdentifier.objects.create(
+            related_identifier=identifier,
+            related_identifier_type=self.identifier_type,
+            relation_type=self.relation_type,
+        )
+
+        response = self.client.patch(self.url, data=self._payload(identifier), content_type="application/json")
+
+        self.assertEqual(200, response.status_code)
+        self.assertEqual(1, RelatedIdentifier.objects.filter(related_identifier=identifier).count())
+        self.assertEqual([existing.pk], [r.pk for r in self.dataset.related_identifier.all()])

@@ -1,15 +1,181 @@
 {% load i18n %}
 {% load static %}
+{% load zalf_cms %}
 
+{% trans "Skip to main content" as skip_label %}
+{# Appended, visually hidden, to every link that leaves the repository (#863), #}
+{# so the accessible name reads "LTE Map (opens in a new tab)".                 #}
+{% trans "(opens in a new tab)" as external_link_label %}
+{% trans "Search Datasets" as search_label %}
+{% trans "Search" as search_apply_label %}
+{% trans "Clear search" as search_clear_label %}
+{% trans "Clear search suggestions" as search_clear_suggestions_label %}
+{% trans "Cookie notice" as cookie_notice_label %}
+{% trans "This website only uses cookies that are necessary for it to work, for example to keep you logged in. No tracking or analytics cookies are used." as cookie_notice_text %}
+{% trans "More about cookies" as cookie_notice_link %}
+{% trans "OK" as cookie_notice_ok %}
+<style>
+    /* Visible only while focused, so keyboard users can jump past the header. */
+    .zalf-skip-link {
+        position: absolute;
+        top: -100px;
+        left: 16px;
+        z-index: 10000;
+        padding: 10px 16px;
+        border-radius: 8px;
+        background: #ffffff;
+        color: #1a6b3c;
+        font-weight: 600;
+        text-decoration: none;
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
+    }
+    .zalf-skip-link:focus {
+        top: 12px;
+        outline: 3px solid #1a6b3c;
+        outline-offset: 2px;
+    }
+    .zalf-cookie-notice {
+        position: fixed;
+        right: 16px;
+        bottom: 16px;
+        left: 16px;
+        z-index: 9999;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px 20px;
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 16px 20px;
+        border-radius: 8px;
+        background: #0b0b0b;
+        color: #f4f4f4;
+        font-size: 14px;
+        line-height: 1.5;
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+    }
+    .zalf-cookie-notice[hidden] {
+        display: none;
+    }
+    /* Group labels inside the merged Help & Information menu (#866). Kept here
+       rather than in the theme stylesheet so they ship with this template
+       instead of waiting on a geonode-mapstore-client package rebuild.
+       The fallbacks follow #883: the dropdown is a white panel now, so these
+       are the dark green counterparts of the white-on-dark values the bar
+       itself uses. */
+    .zalf-navigation__dropdown-heading {
+        display: block;
+        margin: 2px 0 6px;
+        padding: 0 18px;
+        color: var(--zalf-nav-panel-text-muted, #4d6f65);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.1em;
+        line-height: 1.4;
+        text-transform: uppercase;
+    }
+    /* Only a heading that follows links needs a rule above it, so the first
+       group label in the menu stays flush with the top. */
+    .zalf-navigation__dropdown-link + .zalf-navigation__dropdown-heading {
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px solid var(--zalf-nav-panel-divider-soft, rgba(36, 78, 67, 0.12));
+    }
+    /* External links in the Tools menu (#863). Inline for the same reason as the
+       headings above: it ships with this template instead of waiting on a
+       geonode-mapstore-client package rebuild. The marker is a decorative
+       ::after, so it needs no markup of its own, and currentColor keeps it in
+       step with the link's own colour.
+
+       Both selectors name the base class as well as the modifier: in the built
+       theme those rules carry a .msgapi prefix and so weigh two classes, and a
+       lone modifier would lose to their display:block — which would leave the
+       marker an inline box, ignoring its width and height and collapsing to
+       nothing. */
+    .zalf-navigation__dropdown-link.zalf-navigation__dropdown-link--external {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+    }
+    .zalf-navigation__dropdown-link.zalf-navigation__dropdown-link--external::after {
+        content: '';
+        flex: 0 0 auto;
+        width: 14px;
+        height: 14px;
+        /* Held in a custom property so the data URI is written once, not once
+           per prefix. */
+        --zalf-icon-external-link: url(data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2024%2024%27%3E%3Cpath%20d=%27M19%2019H5V5h7V3H5c-1.11%200-2%20.9-2%202v14c0%201.1.89%202%202%202h14c1.1%200%202-.9%202-2v-7h-2v7zM14%203v2h3.59l-9.83%209.83%201.41%201.41L19%206.41V10h2V3h-7z%27/%3E%3C/svg%3E);
+        background-color: currentColor;
+        -webkit-mask-image: var(--zalf-icon-external-link);
+        mask-image: var(--zalf-icon-external-link);
+        -webkit-mask-repeat: no-repeat;
+        mask-repeat: no-repeat;
+        -webkit-mask-position: center;
+        mask-position: center;
+        -webkit-mask-size: contain;
+        mask-size: contain;
+    }
+    /* Forced colours (Windows high contrast) override background-color, which
+       is what paints a masked icon, so the marker would disappear for the
+       readers most likely to need it. CanvasText is the forced text colour. */
+    @media (forced-colors: active) {
+        .zalf-navigation__dropdown-link.zalf-navigation__dropdown-link--external::after {
+            background-color: CanvasText;
+        }
+    }
+    /* The spoken half of the marker. position:absolute also keeps it out of the
+       flex row above, so it does not compete for space with label and icon. */
+    .zalf-navigation__sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+    }
+    .zalf-cookie-notice p {
+        flex: 1 1 320px;
+        margin: 0;
+    }
+    .zalf-cookie-notice a {
+        color: #ffffff;
+        text-decoration: underline;
+    }
+    .zalf-cookie-notice button {
+        padding: 8px 18px;
+        border: 0;
+        border-radius: 8px;
+        background: #3a7412;
+        color: #ffffff;
+        font-weight: 600;
+    }
+    .zalf-cookie-notice button:focus-visible {
+        outline: 3px solid #ffffff;
+        outline-offset: 2px;
+    }
+</style>
+<a class="zalf-skip-link" href="#main-content">{{ skip_label }}</a>
+<div class="zalf-cookie-notice" role="region" aria-label="{{ cookie_notice_label }}" hidden>
+    <p>{{ cookie_notice_text }} <a href="{% url 'privacy-cookies' %}">{{ cookie_notice_link }}</a></p>
+    <button type="button" class="zalf-cookie-notice__dismiss">{{ cookie_notice_ok }}</button>
+</div>
 <div class="zalf-navigation-shell" data-zalf-source="server">
     <header class="gn-main-header zalf-navigation" data-zalf-source="server" role="banner">
         <div class="zalf-navigation__inner">
+            {# Temporary branding (#851): ZALF mark + repository name. When a #}
+            {# dedicated repository logo exists, swap the asset and the label.  #}
             <a class="zalf-navigation__brand" href="{% url 'home' %}">
                 <img
                     class="zalf-navigation__brand-logo"
-                    src="{% static 'img/logo_zalf_white_half.png' %}"
+                    src="{% static 'mapstore/img/logo_zalf_white_mark.png' %}"
                     alt="ZALF"
                 >
+                <span class="zalf-navigation__brand-divider" aria-hidden="true"></span>
+                <span class="zalf-navigation__brand-name">BonaRes Repository</span>
             </a>
 
             <button
@@ -27,56 +193,69 @@
                 <nav class="zalf-navigation__primary" aria-label="{% trans 'Primary navigation' %}">
                     <a class="zalf-navigation__link" href="/catalogue/">{% trans "All Data" %}</a>
 
+                    {# Topics are CMS content (zalf-rdm/geonode#863): editable at /cms/, no #}
+                    {# longer hardcoded here and in the homepage grid. The tag pre-splits the  #}
+                    {# list into balanced columns (one column up to five topics, two beyond)   #}
+                    {# because templates cannot do ceil division.                              #}
+                    {% zalf_navbar_topic_columns as zalf_topic_columns %}
+                    {% if zalf_topic_columns %}
                     <div class="zalf-navigation__dropdown" data-zalf-dropdown>
                         <button type="button" class="zalf-navigation__link zalf-navigation__dropdown-toggle" aria-expanded="false">
                             {% trans "Topics" %}
                             <span class="zalf-navigation__dropdown-caret">▾</span>
                         </button>
-                        <div class="zalf-navigation__dropdown-menu is-wide">
+                        {# is-wide is a 520px two-track grid, so apply it only when there #}
+                        {# really are two columns — otherwise the right half renders empty. #}
+                        <div class="zalf-navigation__dropdown-menu{% if zalf_topic_columns|length > 1 %} is-wide{% endif %}">
+                            {% for column in zalf_topic_columns %}
                             <div class="zalf-navigation__dropdown-column">
-                                <a class="zalf-navigation__dropdown-link" href="/catalogue/#/?q=Animals">{% trans "Animals" %}</a>
-                                <a class="zalf-navigation__dropdown-link" href="/catalogue/#/?q=Atmosphere">{% trans "Atmosphere" %}</a>
-                                <a class="zalf-navigation__dropdown-link" href="/catalogue/#/?q=Climate">{% trans "Climate" %}</a>
-                                <a class="zalf-navigation__dropdown-link" href="/catalogue/#/?q=Forest">{% trans "Forest" %}</a>
-                                <a class="zalf-navigation__dropdown-link" href="/catalogue/#/?q=Hydrology">{% trans "Hydrology" %}</a>
+                                {% for topic in column %}
+                                <a class="zalf-navigation__dropdown-link" href="{{ topic.href }}">{{ topic.name }}</a>
+                                {% endfor %}
                             </div>
-                            <div class="zalf-navigation__dropdown-column">
-                                <a class="zalf-navigation__dropdown-link" href="/catalogue/#/?q=Landscape">{% trans "Landscape" %}</a>
-                                <a class="zalf-navigation__dropdown-link" href="/catalogue/#/?q=Long%20Term%20Field%20Experiment">{% trans "Long Term Field Experiment" %}</a>
-                                <a class="zalf-navigation__dropdown-link" href="/catalogue/#/?q=Plants">{% trans "Plants" %}</a>
-                                <a class="zalf-navigation__dropdown-link" href="/catalogue/#/?q=Soil%20Profiles">{% trans "Soil Profiles" %}</a>
-                                <a class="zalf-navigation__dropdown-link" href="/catalogue/#/?q=Water">{% trans "Water" %}</a>
-                            </div>
+                            {% endfor %}
                         </div>
                     </div>
+                    {% endif %}
 
                     <div class="zalf-navigation__dropdown" data-zalf-dropdown>
                         <button type="button" class="zalf-navigation__link zalf-navigation__dropdown-toggle" aria-expanded="false">
-                            {% trans "Tools & Services" %}
+                            {% trans "Tools" %}
                             <span class="zalf-navigation__dropdown-caret">▾</span>
                         </button>
                         <div class="zalf-navigation__dropdown-menu">
-                            <a class="zalf-navigation__dropdown-link" href="/trainings/">{% trans "Trainings" %}</a>
-                            <a class="zalf-navigation__dropdown-link" href="https://tools.bonares.de/ltfe/" target="_blank" rel="noreferrer">{% trans "LTE Maps" %}</a>
-                            <a class="zalf-navigation__dropdown-link" href="https://tools.bonares.de/bp_db/" target="_blank" rel="noreferrer">{% trans "Soil Profiles" %}</a>
-                            <a class="zalf-navigation__dropdown-link" href="https://dqkit.bonares.de/" target="_blank" rel="noreferrer">{% trans "DQ Kit" %}</a>
+                            {# "Trainings" removed until the material has been reviewed (#840). #}
+                            {# Every entry here leaves the repository (#863): the modifier class  #}
+                            {# draws the marker and the hidden text is what a screen reader gets. #}
+                            <a class="zalf-navigation__dropdown-link zalf-navigation__dropdown-link--external" href="https://tools.bonares.de/ltfe/" target="_blank" rel="noreferrer">{% trans "LTE Map" %} <span class="zalf-navigation__sr-only">{{ external_link_label }}</span></a>
+                            <a class="zalf-navigation__dropdown-link zalf-navigation__dropdown-link--external" href="https://tools.bonares.de/bp_db/" target="_blank" rel="noreferrer">{% trans "Soil Profiles" %} <span class="zalf-navigation__sr-only">{{ external_link_label }}</span></a>
+                            <a class="zalf-navigation__dropdown-link zalf-navigation__dropdown-link--external" href="https://dqkit.bonares.de/" target="_blank" rel="noreferrer">{% trans "DQ-Kit" %} <span class="zalf-navigation__sr-only">{{ external_link_label }}</span></a>
                         </div>
                     </div>
 
-                    <a class="zalf-navigation__link" href="{% url 'upload' %}">{% trans "Upload" %}</a>
+                    <a class="zalf-navigation__link" href="{% url 'submit_data' %}">{% trans "Submit Data" %}</a>
 
+                    {# Resources and About are one menu (#864), named and grouped under   #}
+                    {# labelled headings in #866: six entries across two dropdowns, and the #}
+                    {# extra toggle made the bar wider than it needs to be — which bites in  #}
+                    {# German. /developer/ was removed entirely for the initial release      #}
+                    {# (#844), as was /ogc_and_api/ (#845).                                  #}
                     <div class="zalf-navigation__dropdown" data-zalf-dropdown>
                         <button type="button" class="zalf-navigation__link zalf-navigation__dropdown-toggle" aria-expanded="false">
-                            {% trans "About" %}
+                            {% trans "Help & Information" %}
                             <span class="zalf-navigation__dropdown-caret">▾</span>
                         </button>
                         <div class="zalf-navigation__dropdown-menu">
-                            <a class="zalf-navigation__dropdown-link" href="{% url 'about' %}">{% trans "About" %}</a>
-                            <a class="zalf-navigation__dropdown-link" href="{% url 'developer' %}">{% trans "Developer" %}</a>
-                            <a class="zalf-navigation__dropdown-link" href="{% url 'ogc_and_api' %}">{% trans "OGC Services and API" %}</a>
-                            <a class="zalf-navigation__dropdown-link" href="{% url 'faq' %}">{% trans "FAQ" %}</a>
+                            <span class="zalf-navigation__dropdown-heading">{% trans "Resources" %}</span>
+                            <a class="zalf-navigation__dropdown-link" href="{% url 'publications' %}">{% trans "Publications" %}</a>
                             <a class="zalf-navigation__dropdown-link" href="{% url 'data_policy' %}">{% trans "Data Policy" %}</a>
-                            <a class="zalf-navigation__dropdown-link" href="{% url 'how_to_cite' %}">{% trans "How to Cite Us" %}</a>
+                            <a class="zalf-navigation__dropdown-link" href="{% url 'how_to_cite' %}">{% trans "How to Cite Data" %}</a>
+                            <span class="zalf-navigation__dropdown-heading">{% trans "About" %}</span>
+                            <a class="zalf-navigation__dropdown-link" href="{% url 'about' %}">{% trans "About the Repository" %}</a>
+                            {# Must NOT point at /account/login/: repository_sso redirects that #}
+                            {# straight to Keycloak, skipping the explanation entirely.         #}
+                            <a class="zalf-navigation__dropdown-link" href="{% url 'what_is_orcid' %}">{% trans "What is ORCID?" %}</a>
+                            <a class="zalf-navigation__dropdown-link" href="{% url 'faq' %}">{% trans "FAQ" %}</a>
                         </div>
                     </div>
                 </nav>
@@ -114,7 +293,66 @@
         const searchInput = root.querySelector('#gn-search-bar input');
 
         if (searchInput) {
-            searchInput.placeholder = '{% trans "Search Datasets" %}';
+            searchInput.placeholder = '{{ search_label|escapejs }}';
+            searchInput.setAttribute('aria-label', '{{ search_label|escapejs }}');
+        }
+
+        // The search bar comes from the client package; its buttons only contain icons.
+        [
+            ['#gn-search-bar-apply', '{{ search_apply_label|escapejs }}'],
+            ['#gn-search-bar-clear', '{{ search_clear_label|escapejs }}'],
+            ['#gn-search-bar-clear-suggestions', '{{ search_clear_suggestions_label|escapejs }}']
+        ].forEach(([selector, label]) => {
+            const button = root.querySelector(selector);
+            if (button && !button.getAttribute('aria-label')) {
+                button.setAttribute('aria-label', label);
+            }
+        });
+
+        // Cookie notice: informational only (all cookies are strictly necessary).
+        // The dismissal is kept in localStorage so the notice itself sets no cookie.
+        const cookieNotice = document.querySelector('.zalf-cookie-notice');
+        if (cookieNotice) {
+            const storageKey = 'zalf-cookie-notice-dismissed';
+            let dismissed = false;
+            try {
+                dismissed = window.localStorage.getItem(storageKey) === '1';
+            } catch (error) {
+                dismissed = false;
+            }
+            if (!dismissed) {
+                cookieNotice.hidden = false;
+            }
+            const dismissButton = cookieNotice.querySelector('.zalf-cookie-notice__dismiss');
+            if (dismissButton) {
+                dismissButton.addEventListener('click', function() {
+                    cookieNotice.hidden = true;
+                    try {
+                        window.localStorage.setItem(storageKey, '1');
+                    } catch (error) {
+                        // Storage unavailable (private mode): hide for this page view only.
+                    }
+                });
+            }
+        }
+
+        // Skip link: pages render their content differently (Django templates,
+        // MapStore catalogue, home page), so resolve the target when used.
+        const skipLink = document.querySelector('.zalf-skip-link');
+        if (skipLink) {
+            skipLink.addEventListener('click', function(event) {
+                // Keep the URL hash untouched: the catalogue uses hash routing.
+                event.preventDefault();
+                const target = document.querySelector('#main-content, main, [role="main"], .ms-resources-grid, h1');
+                if (!target) {
+                    return;
+                }
+                if (!target.hasAttribute('tabindex')) {
+                    target.setAttribute('tabindex', '-1');
+                }
+                target.focus();
+                target.scrollIntoView({ block: 'start' });
+            });
         }
 
         function closeDropdowns(except) {
@@ -230,6 +468,21 @@
         document.addEventListener('click', function(event) {
             if (!root.contains(event.target)) {
                 closeDropdowns();
+            }
+        });
+
+        // Escape closes an open dropdown and returns focus to its toggle.
+        document.addEventListener('keydown', function(event) {
+            if (event.key !== 'Escape') {
+                return;
+            }
+            const openDropdown = dropdowns.find((dropdown) => dropdown.classList.contains('is-open'));
+            if (openDropdown) {
+                setDropdownState(openDropdown, false);
+                const button = openDropdown.querySelector('.zalf-navigation__dropdown-toggle');
+                if (button) {
+                    button.focus();
+                }
             }
         });
 
