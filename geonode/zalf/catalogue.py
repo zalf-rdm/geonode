@@ -32,6 +32,10 @@ NON_GEOGRAPHIC_SUBTYPES = ("tabular",)
 # of its members' placeholder world bboxes is just the world again.
 NON_GEOGRAPHIC_MAP_SUBTYPES = ("tabular-collection",)
 
+# ZALF: documents (PDFs, reports, ...) have no geography and no MD_ScopeCode of their own.
+# ISO 19115-1 lists no "document" value, so the closest one is nonGeographicDataset.
+NON_GEOGRAPHIC_RESOURCE_TYPES = ("document",)
+
 # DS_AssociationTypeCode used for the series -> member links. ISO 19115-1 has a precise
 # "isComposedOf", but these records cite the 2005 gmxCodelists codelist, whose
 # DS_AssociationTypeCode has no whole-to-part value -- crossReference is its generic one.
@@ -53,6 +57,12 @@ def iso_scope_code(resource):
     if resource_type == "dataset" and getattr(resource, "subtype", None) in NON_GEOGRAPHIC_SUBTYPES:
         return ISO_SCOPE_NON_GEOGRAPHIC
 
+    # ZALF: a document is never geographic data. ISO 19115 has no document scope code, so
+    # it reports the nonGeographicDataset one rather than posing as a geospatial dataset.
+    # This is fork-only: upstream emits "dataset" for every resource type.
+    if resource_type in NON_GEOGRAPHIC_RESOURCE_TYPES:
+        return ISO_SCOPE_NON_GEOGRAPHIC
+
     return ISO_SCOPE_DATASET
 
 
@@ -70,6 +80,10 @@ def is_non_geographic(resource):
         return subtype in NON_GEOGRAPHIC_SUBTYPES
     if resource_type == "map":
         return subtype in NON_GEOGRAPHIC_MAP_SUBTYPES
+    if resource_type in NON_GEOGRAPHIC_RESOURCE_TYPES:
+        # ZALF: documents never carry a meaningful extent; upstream would publish their
+        # placeholder bbox as if they covered the world.
+        return True
     return False
 
 
@@ -104,6 +118,27 @@ def series_member_datasets(map_obj):
     )
 
 
+def series_member_resources(map_obj):
+    """Published resources a map aggregates: its layer datasets plus its linked documents.
+
+    ZALF extension of the upstream series model. Layers come from
+    ``series_member_datasets``. Documents cannot be MapLayers (a layer needs a Dataset),
+    so they reach a map only through ``LinkedResource``; without this they would sit on
+    the map yet be absent from its series record.
+    """
+    from django.db.models import Q
+    from geonode.base.models import LinkedResource, ResourceBase
+
+    datasets = series_member_datasets(map_obj)
+    document_ids = (
+        LinkedResource.objects.filter(source=map_obj, target__resource_type__in=NON_GEOGRAPHIC_RESOURCE_TYPES)
+        .values_list("target_id", flat=True)
+    )
+    documents = ResourceBase.objects.filter(Q(pk__in=document_ids), is_published=True)
+
+    return list(datasets) + list(documents.order_by("pk"))
+
+
 def owning_series(dataset):
     """Maps that aggregate ``dataset``, by the same criterion as ``series_member_datasets``."""
     from django.db.models import Q
@@ -136,7 +171,7 @@ def series_members(resource):
     if getattr(resource, "resource_type", None) != "map":
         return []
 
-    return list(series_member_datasets(resource).values_list("uuid", flat=True))
+    return [member.uuid for member in series_member_resources(resource)]
 
 
 def preserves_custom_xml(resource):

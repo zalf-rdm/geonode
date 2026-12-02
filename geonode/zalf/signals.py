@@ -17,6 +17,7 @@ import logging
 from django.db.models import signals
 
 from geonode.catalogue.models import catalogue_post_save, catalogue_pre_delete
+from geonode.base.models import LinkedResource
 from geonode.layers.models import Dataset
 from geonode.maps.models import Map
 from geonode.zalf.catalogue import owning_series, regenerate_metadata, sync_csw_type
@@ -87,6 +88,18 @@ def refresh_orphaned_series(instance, sender, **kwargs):
         regenerate_metadata(stashed)
 
 
+def refresh_linked_series_map(instance, **kwargs):
+    """Regenerate a map's ISO XML when a resource is (un)linked to or from it.
+
+    ZALF extension: documents reach a map only through ``LinkedResource``, so without
+    this a newly linked document would be absent from the map's ``gmd:aggregationInfo``
+    until something else happened to re-render the record.
+    """
+    source = getattr(instance, "source", None)
+    if source is not None and getattr(source, "resource_type", None) == "map":
+        regenerate_metadata([source])
+
+
 def connect():
     """Connect the ZALF catalogue signals. Called from the AppConfig's setup hooks."""
     # Maps need the same catalogue treatment datasets and documents already get.
@@ -106,5 +119,11 @@ def connect():
     signals.post_save.connect(refresh_owning_series, sender=Dataset, dispatch_uid="zalf_refresh_owning_series")
     signals.pre_delete.connect(stash_owning_series, sender=Dataset, dispatch_uid="zalf_stash_owning_series")
     signals.post_delete.connect(refresh_orphaned_series, sender=Dataset, dispatch_uid="zalf_refresh_orphaned_series")
+
+    # Linked resources (documents in particular) are series members too.
+    signals.post_save.connect(refresh_linked_series_map, sender=LinkedResource, dispatch_uid="zalf_refresh_linked_series")
+    signals.post_delete.connect(
+        refresh_linked_series_map, sender=LinkedResource, dispatch_uid="zalf_refresh_linked_series_delete"
+    )
 
     logger.debug("ZALF catalogue signals connected")

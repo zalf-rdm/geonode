@@ -99,7 +99,15 @@ FAIRagro harvests our CSW and needs to tell maps from datasets from tables:
 |---|---|
 | Map (including `tabular-collection`) | `series` |
 | Dataset with `subtype="tabular"` | `nonGeographicDataset` |
+| Document (PDF, report, …) — ZALF only | `nonGeographicDataset` |
 | Everything else | `dataset` |
+
+**Documents (ZALF only).** ISO 19115 lists no `MD_ScopeCode` for a document — there is no
+`document` value in `HIERARCHY_LEVELS` — so a document reports `nonGeographicDataset`,
+the nearest honest code, instead of upstream's blanket `dataset`. The branch is
+`NON_GEOGRAPHIC_RESOURCE_TYPES` in `iso_scope_code()`, marked `ZALF:` in the source.
+Documents also take the extent-suppression path (see `is_non_geographic()`), since a PDF
+carries no geometry and its placeholder bbox would otherwise claim world coverage.
 
 The code lives in `geonode/zalf/catalogue.py` and reaches **two** places that must agree:
 
@@ -110,9 +118,10 @@ The code lives in `geonode/zalf/catalogue.py` and reaches **two** places that mu
 
 Also in the template:
 - **The series lists its members, not the other way round.** A map's record carries one
-  `gmd:aggregationInfo/MD_AggregateInformation` per published member dataset, holding the
-  member UUID in `aggregateDataSetIdentifier` with `associationType=crossReference`. Dataset
-  records are left completely untouched — no `gmd:parentIdentifier`.
+  `gmd:aggregationInfo/MD_AggregateInformation` per published member **dataset and
+  document**, holding the member UUID in `aggregateDataSetIdentifier` with
+  `associationType=crossReference`. Dataset records are left completely untouched — no
+  `gmd:parentIdentifier`.
 
   The reason is cardinality: a dataset can belong to several maps, while ISO allows exactly
   one `parentIdentifier`, so a child-side link would have to pick one map arbitrarily and go
@@ -143,6 +152,12 @@ but not the other is visible from one direction and invisible from the other.
 `series_member_datasets()` and `owning_series()` in `geonode/zalf/catalogue.py` both accept
 FK **or** name, so the series record and the refresh that keeps it current cannot disagree.
 
+**Documents as members (ZALF only).** A document cannot be a `MapLayer` — a layer needs a
+`Dataset` — so it reaches a map through `LinkedResource` instead. `series_member_resources()`
+unions the layer datasets with the map's published linked documents, and `series_members()`
+(the template tag's entry point) reads from it. Without that union a document could sit on a
+map and be listed under its own UUID in CSW, yet never appear in the map's series record.
+
 `geonode/zalf/signals.py` connects upstream's `catalogue_post_save` / `catalogue_pre_delete`
 for `Map` (upstream wires only `Dataset` and `Document`), keeps `csw_type` in sync, and — since
 the dependency runs member → series — regenerates a dataset's owning maps when it is saved or
@@ -153,6 +168,9 @@ deleted. Two details:
   dispatch and a full template render per owning map.
 - The delete case needs a `pre_delete` stash: `MapLayer.dataset` is `on_delete=SET_NULL`, so
   by `post_delete` the link is already gone.
+- **Linked resources refresh their map (ZALF only).** `LinkedResource` has no upstream signal,
+  so `refresh_linked_series_map` regenerates the *source* map on `post_save` and `post_delete`
+  of a link. This is what keeps a newly attached document in the map's series record.
 
 `sync_csw_type()` skips resources with `metadata_uploaded_preserve`, matching the backfill
 command. `csw_type` drives dc:type and brief/summary `hierarchyLevel` while the preserved XML
@@ -168,6 +186,13 @@ Backfill existing records with `manage.py zalf_sync_csw_scope` (supports `--dry-
 role labels (`geonode/catalogue/templatetags/gdi_de.py`), multi-valued contact roles,
 `LanguageCode` elements instead of plain strings, a URI-form CRS code, and the scope-code work
 above.
+
+**Role labels.** `gdi_de.py` maps a `Roles` *label* to a GDI-DE/ISO role value, and any label
+missing from `GDI_DE_ROLE_LABEL_MAPPING` is silently dropped from the record (the template
+skips the whole contact). `METADATA_AUTHOR`'s label was renamed `Metadata Author` → `Author`
+(commit `b60a56eec`, issue #292) without updating the mapping, so every author role vanished
+from ISO output between then and this fix. When renaming a `Roles` label, update the mapping
+in the same commit — the tests do not cover it.
 
 ### 4.5 pycsw queryable mappings
 
