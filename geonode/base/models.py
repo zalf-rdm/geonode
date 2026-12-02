@@ -45,7 +45,7 @@ from django.contrib.auth import get_user_model
 from django.db.models.fields.json import JSONField
 from django.utils.functional import cached_property, classproperty
 from django.contrib.gis.geos import GEOSGeometry, Polygon, Point
-from django.contrib.gis.db.models import PolygonField
+from django.contrib.gis.db.models import MultiPolygonField, PolygonField
 from django.core.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 from django.contrib.contenttypes.models import ContentType
@@ -228,6 +228,12 @@ class GeoKeyword(models.Model):
     layer_name = models.CharField(max_length=255)
     gid = models.CharField(max_length=255)
     name = models.CharField(max_length=255)
+    geometry = MultiPolygonField(
+        srid=4326,
+        null=True,
+        blank=True,
+        help_text=_("Verified boundary used for geographic discovery"),
+    )
 
     def __str__(self):
         return f"{self.source}: {self.name} ({self.gid})"
@@ -996,7 +1002,7 @@ class ResourceBase(PolymorphicModel, PermissionLevelMixin, ItemBase):
     # clue that the first holds English text and the second German. See #676.
     abstract = models.CharField(_("Abstract (English)"), max_length=6000, help_text=abstract_help_text)
     abstract_translated = models.TextField(
-        _("Abstract (German)"), max_length=2000, help_text=abstract_translated_help_text
+        _("Abstract (German)"), max_length=6000, help_text=abstract_translated_help_text
     )
 
     # description type elements
@@ -1124,7 +1130,7 @@ class ResourceBase(PolymorphicModel, PermissionLevelMixin, ItemBase):
         help_text=license_help_text,
         on_delete=models.SET_NULL,
     )
-    data_lineage = models.TextField(_("Data Lineage"), max_length=2048, blank=True, help_text=data_lineage_help_text)
+    data_lineage = models.TextField(_("Data Lineage"), max_length=6000, blank=True, help_text=data_lineage_help_text)
     metadata_license = models.ForeignKey(
         License,
         null=True,

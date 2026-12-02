@@ -24,15 +24,15 @@ classifiers = [
 
 # Core dependencies (consolidated from requirements.txt)
 dependencies = [
-    "Pillow==12.1.1",
+    "Pillow==13.0.0",
     "lxml==5.2.1",
     "psycopg2==2.9.9",
-    "Django==5.2.12",
+    "Django==5.2.18",
 
     # Other
     "beautifulsoup4==4.12.3",
     "hyperlink==21.0.0",
-    "urllib3==2.6.3",
+    "urllib3==2.8.0",
     "Paver==1.3.4",
     "python-slugify==8.0.4",
     "decorator==5.1.1",
@@ -43,7 +43,7 @@ dependencies = [
     "schema==0.7.7",
     "rdflib==6.3.2",
     "smart_open==7.0.4",
-    "PyMuPDF==1.26.3",
+    "PyMuPDF==1.28.2",
     "defusedxml==0.7.1",
     "zipstream-ng==1.8.0",
 
@@ -65,12 +65,12 @@ dependencies = [
     "django-downloadview==2.3.0",
     "django-polymorphic==3.1.0",
     "django-tastypie<0.15.0",
-    "django-tinymce==3.7.1",
+    "django-tinymce==4.1.0",
     "django-uuid-upload-path==1.0.0",
     "django-widget-tweaks==1.5.0",
     "django-sequences==3.0",
-    "oauthlib==3.3.1",
-    "pyjwt==2.8.0",
+    "oauthlib==4.0.1",
+    "pyjwt==2.15.1",
     "redis==6.2.0",
 
     # geopython dependencies
@@ -95,12 +95,12 @@ dependencies = [
     "django-recaptcha==4.0.0",
 
     # REST
-    "djangorestframework==3.15.2",
-    "djangorestframework-gis==1.2.0",
+    "djangorestframework==3.18.3",
+    "djangorestframework-gis==1.3.0",
     "djangorestframework-guardian==0.3.0",
     "drf-extensions==0.7.1",
     "drf-spectacular==0.27.2",
-    "geonode-dynamic-rest==2.3.0.1",
+    "geonode-dynamic-rest==2.3.0.3",
     "geonode-pinax-notifications==6.0.0.3",
 
     # GeoNode org maintained apps.
@@ -138,7 +138,7 @@ dependencies = [
     "mock<6.0.0",
     "python-dateutil==2.9.0.post0",
     "pytz==2024.1",
-    "requests==2.32.5",
+    "requests==2.34.2",
     "timeout-decorator==0.5.0",
     "pylibmc==1.6.3",
     "sherlock==0.4.1",
@@ -154,7 +154,7 @@ dependencies = [
     "coverage==7.5.1",
     "requests-toolbelt==1.0.0",
     "flake8==7.3.0",
-    "black==24.4.2",
+    "black==26.10.1",
     "pytest==8.4.2",
     "pytest-bdd==7.1.2",
     "splinter==0.21.0",
@@ -167,7 +167,7 @@ dependencies = [
     "selenium-requests==2.0.4",
     "webdriver_manager==4.0.1",
     # Security and audit
-    "cryptography==46.0.5",
+    "cryptography==50.0.0",
     "jwcrypto>=1.5.6",
     # dependency for XLSX handler
     "python-calamine==0.6.1",
@@ -182,7 +182,7 @@ dependencies = [
 dev = [
     "pytest==8.4.2",
     "flake8==7.3.0",
-    "black==24.4.2",
+    "black==26.10.1",
     "coverage==7.5.1",
 ]
 docs = [
@@ -201,7 +201,7 @@ include-package-data = true
 [tool.setuptools.packages.find]
 where = ["."]
 exclude = ["tests*"]
-include = ["geonode*"]
+include = ["geonode*", "repository_sso*"]
 
 [tool.setuptools.dynamic]
 version = {attr = "geonode.__version_str__"}

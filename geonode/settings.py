@@ -271,6 +271,39 @@ PASSWORD_HASHERS = [
     # 'django.contrib.auth.hashers.BCryptPasswordHasher',
 ]
 
+# Upstream ships the four validators below in geonode.people.password_validators but
+# never sets AUTH_PASSWORD_VALIDATORS, which leaves the list empty -- so
+# validate_password(), called when a password is set through the users API
+# (geonode/people/api/serializers.py), silently accepts anything. The set and the
+# 14-character minimum mirror geonode/people/tests.py, which already asserts against
+# exactly this configuration.
+AUTH_PASSWORD_VALIDATORS = [
+    {
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
+        "OPTIONS": {
+            "min_length": int(os.getenv("PASSWORD_MIN_LENGTH", "14")),
+        },
+    },
+    {
+        "NAME": "django.contrib.auth.password_validation.CommonPasswordValidator",
+    },
+    {
+        "NAME": "geonode.people.password_validators.UppercaseValidator",
+    },
+    {
+        "NAME": "geonode.people.password_validators.LowercaseValidator",
+    },
+    {
+        "NAME": "geonode.people.password_validators.NumberValidator",
+    },
+    {
+        "NAME": "geonode.people.password_validators.SpecialCharsValidator",
+    },
+]
+
 MODELTRANSLATION_LANGUAGES = [
     "en",
 ]
@@ -557,6 +590,16 @@ REST_FRAMEWORK = {
         "oauth2_provider.contrib.rest_framework.OAuth2Authentication",
         "rest_framework.authentication.SessionAuthentication",
     ],
+    # Without this, DRF's own default applies -- AllowAny -- so any viewset or
+    # @api_view that omits permission_classes is reachable anonymously, including for
+    # writes. Making the default explicit means an omission fails closed instead.
+    # IsAuthenticatedOrReadOnly rather than IsAuthenticated because the catalogue is
+    # intentionally browsable without an account: it closes anonymous writes while
+    # leaving anonymous reads working. Endpoints that genuinely need an anonymous
+    # write now say so explicitly (see geonode/zalf/api/views.py count_resource_view).
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticatedOrReadOnly",
+    ],
     "DEFAULT_RENDERER_CLASSES": [
         "rest_framework.renderers.JSONRenderer",
         "dynamic_rest.renderers.DynamicBrowsableAPIRenderer",
@@ -642,7 +685,7 @@ except ValueError:
 
 ALLOWED_DOCUMENT_TYPES = [t for t in ALLOWED_DOCUMENT_TYPES if t in DOCUMENT_TYPE_MAP.keys()]
 
-MAX_DOCUMENT_SIZE = int(os.getenv("MAX_DOCUMENT_SIZE ", "2"))  # MB
+MAX_DOCUMENT_SIZE = int(os.getenv("MAX_DOCUMENT_SIZE", "2"))  # MB
 
 # DOCUMENT_TYPE_MAP and DOCUMENT_MIMETYPE_MAP update enumerations in
 # documents/enumerations.py and should only
@@ -795,7 +838,6 @@ MIDDLEWARE = (
     "corsheaders.middleware.CorsMiddleware",
     "django.middleware.common.CommonMiddleware",
     "geonode.zalf.middleware.KeycloakSilentSSOMiddleware",
-    "allauth.account.middleware.AccountMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.contrib.sites.middleware.CurrentSiteMiddleware",
@@ -805,6 +847,8 @@ MIDDLEWARE = (
     "django.middleware.locale.LocaleMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "repository_sso.middleware.CentralSSOMiddleware",
+    "allauth.account.middleware.AccountMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",  # ref to: http://whitenoise.evans.io/en/stable/django.html#enable-whitenoise
@@ -2019,6 +2063,15 @@ SOCIALACCOUNT_PROVIDERS = {
     SOCIALACCOUNT_OIDC_PROVIDER: SOCIALACCOUNT_PROVIDERS_DEFS.get(_SOCIALACCOUNT_PROVIDER),
 }
 
+# Strategy for synchronizing user group memberships from Social Providers (e.g., Azure, Google).
+# - FULL_SYNC: (Default) Strict mirroring. Wipes all local groups and joins only those in the provider token.
+# - SAFE_SYNC: Skips sync if the provider response is missing group/role keys (e.g., Azure overage).
+#              Protects existing local memberships from accidental wipes.
+# - NO_SYNC:   Ignores provider group data entirely. Groups are managed manually within GeoNode.
+# - DIFF_SYNC: Like SAFE_SYNC, but only applies changed memberships/roles (join/leave/promote/demote)
+#              instead of wiping and re-joining all groups. Avoids recomputing resource permissions on every login.
+SOCIALACCOUNT_SYNC_USER_GROUPS_ON_LOGIN = os.getenv("SOCIALACCOUNT_SYNC_USER_GROUPS_ON_LOGIN", "FULL_SYNC")
+
 DISPLAY_RATINGS = ast.literal_eval(os.getenv("DISPLAY_RATINGS", "True"))
 DISPLAY_WMS_LINKS = ast.literal_eval(os.getenv("DISPLAY_WMS_LINKS", "True"))
 
@@ -2189,8 +2242,9 @@ FACET_PROVIDERS = [
     {"class": "geonode.facets.providers.region.RegionFacetProvider", "config": {"order": 7, "type": "select"}},
     {
         "class": "geonode.facets.providers.related_project.RelatedProjectFacetProvider",
-        "config": {"order": 12, "type": "select"},
+        "config": {"order": 13, "type": "select"},
     },
+    {"class": "geonode.facets.providers.funding.FundingFacetProvider", "config": {"order": 12, "type": "select"}},
     # OwnerFacetProvider is upstream's; AuthorFacetProvider is this fork's addition. The fork
     # replaced rather than added, which silently dropped the "owner" facet from the API even
     # though OwnerFacetProvider was still defined in geonode/facets/providers/users.py. Both are
@@ -2396,6 +2450,23 @@ SOCIALACCOUNT_GROUPNAME_PREFIX = os.environ.get("SOCIALACCOUNT_GROUPNAME_PREFIX"
 INSTALLED_APPS += ("geonode.zalf",)
 
 
+# ---------------------------------------------------------------------------
+# Imprint — /imprint/ forwards here rather than serving a copy maintained in
+# this repository (#731: the local copy named the wrong Board of Directors,
+# which is the harm a separately maintained second copy invites).
+#
+# One setting per language because the two pages are not parallel: the German
+# one lives under "Seiten" and the English one under "Pages", so neither URL
+# can be derived from the other by swapping the language code. A deployment
+# that is not ZALF's points these at its own operator's imprint.
+#
+# ZALF publishes in German and English only, so the site's other languages
+# (fr, es, it) fall back to the English setting. The German page remains the
+# legally authoritative text.
+# ---------------------------------------------------------------------------
+ZALF_IMPRINT_URL_DE = os.getenv("ZALF_IMPRINT_URL_DE", "https://www.zalf.de/de/ueber_uns/Seiten/impressum.aspx")
+ZALF_IMPRINT_URL_EN = os.getenv("ZALF_IMPRINT_URL_EN", "https://www.zalf.de/en/ueber_uns/Pages/impressum.aspx")
+
 ZALF_DATACITE_BASE_URL = os.getenv("ZALF_DATACITE_BASE_URL", "https://api.datacite.org/")
 ZALF_DATACITE_AGENT = os.getenv(
     "ZALF_DATACITE_AGENT", "BonaRes Repository (https://repository.zalf.de; mailto:dataservice@zalf.de)"
@@ -2425,3 +2496,25 @@ ZALF_DATACITE_ACCOUNTS = _json.loads(os.getenv("ZALF_DATACITE_ACCOUNTS", "[]"))
 # Allowed groups for publishing data collections (derived from accounts).
 # Admins can always publish regardless of group membership.
 PUBLISH_DATA_COLLECTION_ALLOWED_GROUPS = sorted({g for acct in ZALF_DATACITE_ACCOUNTS for g in acct.get("groups", [])})
+
+# Keycloak is the authority for browser authentication and application sessions.
+KEYCLOAK_SSO_ENABLED = os.environ.get("KEYCLOAK_SSO_ENABLED", "true").lower() == "true"
+KEYCLOAK_SSO_ISSUER = SOCIALACCOUNT_PROVIDER_ROOT.rstrip("/")
+KEYCLOAK_SSO_CLIENT_SECRET = SOCIALACCOUNT_CLIENT_SECRET
+KEYCLOAK_SSO_CLIENT_ID = SOCIALACCOUNT_CLIENT_ID
+KEYCLOAK_SSO_PROVIDER_ID = SOCIALACCOUNT_PROVIDER
+KEYCLOAK_SSO_POST_LOGOUT_URL = os.environ.get("KEYCLOAK_SSO_POST_LOGOUT_URL", SITEURL)
+KEYCLOAK_SSO_LANDING_PATHS = ("/", "/catalogue/", "/catalogue") + tuple(
+    f"/{code}/" for code in {language.split("-")[0] for language, _ in LANGUAGES}
+)
+INSTALLED_APPS += ("repository_sso",)
+if KEYCLOAK_SSO_ENABLED:
+    AUTH_EXEMPT_URLS += (rf"^{FORCE_SCRIPT_NAME or ''}/sso/backchannel-logout/$",)
+    SOCIALACCOUNT_ONLY = True
+    SOCIALACCOUNT_LOGIN_ON_GET = True
+    ACCOUNT_LOGOUT_ON_GET = False
+    SOCIALACCOUNT_EMAIL_AUTHENTICATION = False
+    SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = False
+    # OIDC callbacks carry authenticated session information, including the ID token.
+    SOCIALACCOUNT_ADAPTER = "geonode.people.adapters.CentralKeycloakSocialAdapter"
+    MIDDLEWARE = tuple(item for item in MIDDLEWARE if item != "geonode.zalf.middleware.KeycloakSilentSSOMiddleware")
