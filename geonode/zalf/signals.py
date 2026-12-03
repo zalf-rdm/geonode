@@ -17,10 +17,12 @@ import logging
 from django.db.models import signals
 
 from geonode.catalogue.models import catalogue_post_save, catalogue_pre_delete
-from geonode.base.models import LinkedResource
+from geonode.base.models import LinkedResource, ResourceBase
 from geonode.layers.models import Dataset
+from geonode.documents.models import Document
 from geonode.maps.models import Map
 from geonode.zalf.catalogue import owning_series, regenerate_metadata, sync_csw_type
+from geonode.zalf.xmlutils import to_compact_xml
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +102,40 @@ def refresh_linked_series_map(instance, **kwargs):
         regenerate_metadata([source])
 
 
+def compact_catalogue_xml(instance, sender, **kwargs):
+    """Rewrite a freshly generated catalogue record in compact form.
+
+    ZALF extension. Upstream's ``catalogue_post_save`` serialises with
+    ``pretty_print=True``, which leaves whitespace-only text on ``gmd:code`` and friends;
+    GDI-DE reads ``MD_Identifier/code`` directly and reports the result as an empty
+    resource identifier. See ``geonode/zalf/xmlutils.py`` for the full explanation.
+
+    Runs as its own ``post_save`` receiver so upstream's file stays untouched: the record
+    is written once by upstream, then re-serialised here. A no-op when the record has no
+    XML yet; uploaded-and-preserved XML is left alone by upstream's own writer.
+    """
+    pk = instance.resourcebase_ptr_id if hasattr(instance, "resourcebase_ptr_id") else instance.pk
+    if pk is None:
+        return
+
+    # Read the stored document rather than trusting ``instance``: upstream's
+    # catalogue_post_save writes with a queryset ``update()``, which does not refresh the
+    # instance, so ``instance.metadata_xml`` still holds the pre-save value here. The
+    # receiver therefore has to look at what is actually in the database.
+    stored = ResourceBase.objects.filter(pk=pk).values_list("metadata_xml", flat=True).first()
+    if not stored:
+        return
+
+    compacted = to_compact_xml(stored)
+    if compacted == stored:
+        return
+
+    # Queryset update rather than save(): this runs from post_save, and saving again would
+    # recurse. Filtering on the value we just read makes the write conditional on the row
+    # still holding that copy, so a concurrent regeneration is not overwritten.
+    ResourceBase.objects.filter(pk=pk, metadata_xml=stored).update(metadata_xml=compacted)
+
+
 def connect():
     """Connect the ZALF catalogue signals. Called from the AppConfig's setup hooks."""
     # Maps need the same catalogue treatment datasets and documents already get.
@@ -127,5 +163,14 @@ def connect():
     signals.post_delete.connect(
         refresh_linked_series_map, sender=LinkedResource, dispatch_uid="zalf_refresh_linked_series_delete"
     )
+
+    # Re-serialise every generated record compactly (see geonode/zalf/xmlutils.py). Runs
+    # after upstream's catalogue_post_save, which writes the pretty-printed document.
+    for sender in (Dataset, Map, Document):
+        signals.post_save.connect(
+            compact_catalogue_xml,
+            sender=sender,
+            dispatch_uid=f"zalf_compact_catalogue_xml_{sender.__name__.lower()}",
+        )
 
     logger.debug("ZALF catalogue signals connected")
