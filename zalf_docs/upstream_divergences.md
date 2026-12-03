@@ -208,6 +208,46 @@ Unpublished resources are excluded in `GeoNodeRepository._get_repo_filter()` rat
 default `PYCSW["FILTER"]`, so a deployment overriding that setting cannot accidentally expose
 them (#706).
 
+### 4.6 Compact stored XML (`geonode/zalf`, upstream untouched)
+
+Upstream's `catalogue_post_save` (`geonode/catalogue/models.py:88`) serialises the generated ISO
+record with `pretty_print=True`. That indents every element, which leaves whitespace-only text on
+the parent of every child — including `gmd:code`:
+
+```xml
+<gmd:code>
+  <gco:CharacterString>abc-123</gco:CharacterString>
+</gmd:code>
+```
+
+`gmd:code.text` is then `"\n  "`: non-empty, but carrying no identifier. A consumer that reads
+`MD_Identifier/code` directly, rather than descending into `gco:CharacterString`, sees an empty
+resource identifier. The GDI-DE test suite reports this as a failure of `gdide_3.1`. The BonaRes
+reference records, which pass, are compact and have `code.text is None`.
+
+`geonode/zalf/xmlutils.py` re-serialises a document without indentation, and
+`compact_catalogue_xml` (`geonode/zalf/signals.py`) runs as a `post_save` receiver on
+`Dataset`, `Map` and `Document` to apply it. Upstream's file is **not** patched, so there is no
+merge conflict to re-resolve here — but the behaviour still diverges, hence this entry.
+
+Details that matter when changing it:
+
+- The receiver reads the row back from the database. Upstream writes with a queryset `update()`,
+  which does not refresh the instance, so `instance.metadata_xml` still holds the pre-save value
+  when the receiver runs.
+- It returns early for resources that `preserves_custom_xml()` reports as uploaded-and-preserved,
+  matching `sync_csw_type` and `zalf_sync_csw_scope`: that document is the user's, not ours.
+- `lxml`'s `remove_blank_text=True` alone is insufficient. It strips whitespace *between* elements
+  but keeps a whitespace-only leaf (verified on lxml 6.x), hence the explicit pass. Only
+  whitespace-only `text`/`tail` values are removed; real text and mixed content are preserved.
+- Parsing failures are logged and the document left as-is. A `post_save` receiver must never fail
+  the save that triggered it. `ValueError` is caught together with `XMLSyntaxError`: lxml raises it
+  for a `str` carrying an encoding declaration, which can reach the database when
+  `catalogue_post_save` returned early (e.g. catalogue backend unreachable).
+
+Operational note: existing rows keep their old stored XML until it is regenerated, e.g. with
+`manage.py zalf_sync_csw_scope`. Records that preserve uploaded XML are not regenerated at all.
+
 ## 5. Metadata editor saves the concrete instance (patched)
 
 [metadata/api/views.py](../geonode/metadata/api/views.py) — the view holds a bare `ResourceBase`

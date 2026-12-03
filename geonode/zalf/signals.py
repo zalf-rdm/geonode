@@ -21,7 +21,7 @@ from geonode.base.models import LinkedResource, ResourceBase
 from geonode.layers.models import Dataset
 from geonode.documents.models import Document
 from geonode.maps.models import Map
-from geonode.zalf.catalogue import owning_series, regenerate_metadata, sync_csw_type
+from geonode.zalf.catalogue import owning_series, preserves_custom_xml, regenerate_metadata, sync_csw_type
 from geonode.zalf.xmlutils import to_compact_xml
 
 logger = logging.getLogger(__name__)
@@ -111,9 +111,14 @@ def compact_catalogue_xml(instance, sender, **kwargs):
     resource identifier. See ``geonode/zalf/xmlutils.py`` for the full explanation.
 
     Runs as its own ``post_save`` receiver so upstream's file stays untouched: the record
-    is written once by upstream, then re-serialised here. A no-op when the record has no
-    XML yet; uploaded-and-preserved XML is left alone by upstream's own writer.
+    is written once by upstream, then re-serialised here. Resources that preserve uploaded
+    XML are skipped, matching ``sync_csw_type`` and the ``zalf_sync_csw_scope`` command:
+    the document is the user's, not ours to rewrite. (Upstream stores those records as
+    ``str(bytes)``, so they would not parse here anyway.)
     """
+    if preserves_custom_xml(instance):
+        return
+
     pk = instance.resourcebase_ptr_id if hasattr(instance, "resourcebase_ptr_id") else instance.pk
     if pk is None:
         return
@@ -134,6 +139,11 @@ def compact_catalogue_xml(instance, sender, **kwargs):
     # recurse. Filtering on the value we just read makes the write conditional on the row
     # still holding that copy, so a concurrent regeneration is not overwritten.
     ResourceBase.objects.filter(pk=pk, metadata_xml=stored).update(metadata_xml=compacted)
+
+    # Keep the in-memory copy consistent with the row: upstream wrote through a queryset
+    # update too, so ``instance.metadata_xml`` is otherwise left holding an older document
+    # for the rest of the request.
+    instance.metadata_xml = compacted
 
 
 def connect():

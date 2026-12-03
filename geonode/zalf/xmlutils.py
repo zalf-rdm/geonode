@@ -66,7 +66,12 @@ def to_compact_xml(xml):
     if isinstance(xml, (str, bytes)):
         try:
             root = etree.fromstring(xml, parser=etree.XMLParser(remove_blank_text=True))
-        except etree.XMLSyntaxError:
+        except (etree.XMLSyntaxError, ValueError):
+            # ValueError: lxml refuses a *str* that carries an encoding declaration. That
+            # is reachable -- an uploaded document keeps its ``<?xml ... encoding=...?>``
+            # header when the catalogue backend was unreachable and catalogue_post_save
+            # returned without rewriting the record. A receiver must never fail the save
+            # that triggered it, so log and leave the document alone.
             logger.warning("to_compact_xml: could not parse catalogue XML, leaving it as-is", exc_info=True)
             return xml
     else:
