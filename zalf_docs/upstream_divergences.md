@@ -208,6 +208,40 @@ Unpublished resources are excluded in `GeoNodeRepository._get_repo_filter()` rat
 default `PYCSW["FILTER"]`, so a deployment overriding that setting cannot accidentally expose
 them (#706).
 
+### 4.6 BonaRes output schema (additive behaviour, three upstream files touched)
+
+`geonode/catalogue/backends/bonares.py` registers an additional CSW `outputSchema`,
+`http://www.bonares.de/gmd`, which serves the BonaRes profile: the ISO record plus
+`bnr:fundingReference` and `bnr:dataSchema` (the attribute data dictionary). Requested with
+`&outputschema=http://www.bonares.de/gmd`; the default request is unchanged and still returns
+the GDI-DE ISO record.
+
+It cannot be folded into the ISO record: `gmd:MD_DataIdentification` is a closed
+`xs:sequence` with no `xs:any`, so `bnr:dataSchema` makes the document invalid against
+`gmd.xsd`. The two representations must be separate documents, which is why this is an output
+schema like DataCite rather than extra elements in `zalf_metadata.xml`.
+
+Unlike most ZALF work there is no way to do this purely additively — pycsw only knows the
+schemas it is told about — so three upstream files carry a one-line ZALF hook:
+
+| File | Change |
+|---|---|
+| `geonode/catalogue/backends/generic.py` | `METADATA_FORMATS["BonaRes"]` entry (drives the per-resource download links) |
+| `geonode/catalogue/backends/pycsw_local.py` | `"BonaRes"` in `self.catalogue.formats`, `register_outputschema(csw)` after constructing `Csw` |
+| `geonode/catalogue/views.py` | `register_outputschema(csw)` in `csw_global_dispatch`, the HTTP endpoint |
+
+`register_outputschema()` only adds the module to `csw.outputschemas`; pycsw builds both its
+allowed-value list and the GetCapabilities entry from that in `dispatch()`. It must therefore
+be called after `Csw(...)` and before dispatch, which is what the two hooks do. There is no
+permission gate: `outputschema` is a query parameter, and blocking it would need fork-only code
+in the dispatch path.
+
+The record is generated from `CATALOG_METADATA_TEMPLATE` and extended in place, rather than
+from a second template: the ISO record is the GDI-DE-conformant part, and duplicating its 650
+lines would let the two outputs drift. A resource with uploaded-and-preserved XML therefore
+gets a BonaRes record derived from the template, not from its own document — the stored XML is
+never modified.
+
 ## 5. Metadata editor saves the concrete instance (patched)
 
 [metadata/api/views.py](../geonode/metadata/api/views.py) — the view holds a bare `ResourceBase`
