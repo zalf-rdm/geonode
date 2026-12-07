@@ -105,6 +105,11 @@ user can fetch it themselves.
 An asset-backed link is never treated as external, whatever its `link_type`
 says: its URL is a local one built by the asset handler.
 
+Downloading such a document **outside** the package goes to its URL: a document
+with no stored file redirects to its `doc_url`, and 404s when it has neither.
+Upstream crashed with a 500 there, which is reachable from any external
+document's landing page.
+
 ## How a package comes to exist
 
 | trigger | who | when |

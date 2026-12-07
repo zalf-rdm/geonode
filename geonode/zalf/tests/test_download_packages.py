@@ -1704,3 +1704,39 @@ class TestWarningsReporting(PackageTestBase):
         self.assertNotIn("warnings", self.client.get(url).json())
         response = self.client.get(url, **basic_auth("pkg-admin"))
         self.assertIn(package.warnings, response.json()["warnings"])
+
+
+class TestExternalDocumentDownload(PackageTestBase):
+    """
+    The Download button on an external document's landing page.
+
+    Upstream walks into get_handler(None).get_download_handler() for a document
+    that has no stored file, which is every document whose content is only a
+    doc_url, and answers 500 (reported from a live stack).
+    """
+
+    def test_an_external_document_redirects_to_its_url(self):
+        document = self.external_document("external_doc")
+        publish(document)
+
+        response = self.client.get(reverse("document_download", args=(document.pk,)))
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "https://data.example.test/report.pdf")
+
+    def test_a_document_with_neither_file_nor_url_is_404_not_500(self):
+        document = self.external_document("no_content_doc")
+        Document.objects.filter(pk=document.pk).update(doc_url="")
+        publish(document)
+
+        response = self.client.get(reverse("document_download", args=(document.pk,)))
+
+        self.assertEqual(response.status_code, 404)
+
+    def test_a_stored_document_is_unaffected(self):
+        document = self.document("stored_doc")
+        publish(document)
+
+        response = self.client.get(reverse("document_download", args=(document.pk,)))
+
+        self.assertEqual(response.status_code, 200)
