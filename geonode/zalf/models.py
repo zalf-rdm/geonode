@@ -430,6 +430,11 @@ class S3Asset(Asset):
     def __str__(self):
         return f"{self.__class__.__name__}: {self.type}|{self.bucket}/{self.key}"
 
+    @property
+    def location(self):
+        """S3 bytes are not local files; generic asset code still expects the attribute."""
+        return []
+
 
 # Same cleanup as LocalAsset: deleting the asset removes the stored object.
 post_delete.connect(cleanup_asset_data, sender=S3Asset)

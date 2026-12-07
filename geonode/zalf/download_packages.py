@@ -153,10 +153,25 @@ class ZalfDatasetExporter(DatasetDownloadHandler):
 
     EXTENSIONS = {
         "application/zip": "zip",
+        "application/x-zip-compressed": "zip",
         "application/json": "json",
+        "application/geo+json": "geojson",
+        "application/vnd.geo+json": "geojson",
         "image/tiff": "tif",
+        "application/x-tiff": "tif",
         "text/csv": "csv",
         "application/geopackage+sqlite3": "gpkg",
+        "application/x-gpkg": "gpkg",
+        "application/gml+xml": "gml",
+        "application/netcdf": "nc",
+        "application/x-netcdf": "nc",
+    }
+    # OGC WPS reports a failed execution with HTTP 200 and one of these bodies.
+    EXCEPTION_CONTENT_TYPES = {
+        "text/xml",
+        "application/xml",
+        "application/vnd.ogc.se_xml",
+        "application/vnd.ogc.se+xml",
     }
 
     def __init__(self, resource):
@@ -181,7 +196,13 @@ class ZalfDatasetExporter(DatasetDownloadHandler):
             return getattr(settings, "DEFAULT_VECTOR_DOWNLOAD_FORMAT", "application/json")
         return "image/tiff"
 
-    def export_to(self, directory, basename):
+    def export_to(self, directory, basename, max_bytes=None):
+        """Stream a GeoServer export to disk, refusing more than `max_bytes`.
+
+        The package budget has to be enforced here as well as in the ZIP writer:
+        by the time a large export reached the writer it would already have
+        filled the build volume. A partial file is removed on failure.
+        """
         _format = self.output_format()
         payload = get_template("geoserver/dataset_download.xml").render(
             {"alternate": self._resource.alternate, "download_format": _format}
@@ -196,17 +217,36 @@ class ZalfDatasetExporter(DatasetDownloadHandler):
             stream=True,
             timeout=(30, settings.ZALF_DOWNLOAD_PACKAGE_EXPORT_TIMEOUT),
         ) as response:
-            mime = (response.headers.get("Content-Type") or "").split(";")[0].strip()
+            mime = (response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
             # A failed WPS execution still answers 200, with an XML ExceptionReport.
-            if response.status_code != 200 or mime in ("text/xml", "application/xml"):
+            if response.status_code != 200 or mime in self.EXCEPTION_CONTENT_TYPES:
                 raise RuntimeError(
                     f"GeoServer export of '{self._resource.alternate}' failed "
                     f"(HTTP {response.status_code}): {response.text[:500]}"
                 )
+            declared = response.headers.get("Content-Length") or ""
+            if max_bytes is not None and declared.isdigit() and int(declared) > max_bytes:
+                raise PackageTooLarge(
+                    f"GeoServer export of '{self._resource.alternate}' declares {declared} bytes, "
+                    f"more than the {max_bytes} left in the package"
+                )
             path = os.path.join(directory, f"{basename}.{self.EXTENSIONS.get(mime, 'zip')}")
-            with open(path, "wb") as target:
-                for chunk in response.iter_content(CHUNK):
-                    target.write(chunk)
+            written = 0
+            try:
+                with open(path, "wb") as target:
+                    for chunk in response.iter_content(CHUNK):
+                        if not chunk:
+                            continue
+                        written += len(chunk)
+                        if max_bytes is not None and written > max_bytes:
+                            raise PackageTooLarge(
+                                f"GeoServer export of '{self._resource.alternate}' exceeds "
+                                f"the {max_bytes} bytes left in the package"
+                            )
+                        target.write(chunk)
+            except Exception:
+                _discard(path)
+                raise
         return path
 
 
@@ -284,10 +324,13 @@ def _resource_files(resource, work_dir, remaining_bytes, references, fetched):
     guarantee once an exception is in play.
     """
     files, missing = _local_files(resource)
+    if missing:
+        # A partially missing asset is worse than a missing one: packaging the
+        # remaining files would produce an archive that looks complete but is
+        # unusable (a shapefile without its .dbf, for example).
+        raise FileNotFoundError(f"its stored file(s) are not on disk: {', '.join(missing)}")
     if files:
         return files, "original", {}
-    if missing:
-        raise FileNotFoundError(f"its stored file(s) are not on disk: {', '.join(missing)}")
 
     sources = external_data.external_sources(resource)
     max_external = settings.ZALF_DOWNLOAD_EXTERNAL_MAX_BYTES
@@ -332,7 +375,12 @@ def _resource_files(resource, work_dir, remaining_bytes, references, fetched):
         return [item.path for item in fetched], "external", {item.path: item.url for item in fetched}
 
     if can_export(resource):
-        path = ZalfDatasetExporter(resource).export_to(work_dir, f"{resource.pk}")
+        if remaining_bytes is not None and remaining_bytes <= 0:
+            raise PackageTooLarge(
+                f"Package exceeds ZALF_DOWNLOAD_PACKAGE_MAX_BYTES "
+                f"({settings.ZALF_DOWNLOAD_PACKAGE_MAX_BYTES} bytes)"
+            )
+        path = ZalfDatasetExporter(resource).export_to(work_dir, f"{resource.pk}", max_bytes=remaining_bytes)
         fetched.append(external_data.FetchedFile(path=path, url="", size=0, content_type=""))
         return [path], "export", {}
     return [], "", {}
@@ -488,8 +536,10 @@ def run_build(map_id, task_id=""):
 
     map_obj = package.map
     build_dir = os.path.join(settings.ZALF_DOWNLOAD_PACKAGE_BUILD_ROOT, f"{map_obj.pk}-{task_id or 'manual'}")
-    os.makedirs(build_dir, exist_ok=True)
     try:
+        # Inside the try: an unwritable build root is a build failure with an
+        # error on the row, not a row left in "building" with no explanation.
+        os.makedirs(build_dir, exist_ok=True)
         zip_path, size, sha256, warnings = build_package_file(map_obj, build_dir)
         asset = store_package(map_obj, zip_path, size, sha256)
         previous = package.asset.get_real_instance() if package.asset_id else None
@@ -548,5 +598,20 @@ def request_build(map_obj, user=None):
             return package, False
         package.state, package.error, package.requested_by = DownloadPackage.STATE_PENDING, "", user
         package.save(update_fields=["state", "error", "requested_by", "updated_at"])
-    transaction.on_commit(lambda: build_download_package.apply_async(args=[map_obj.pk]))
+
+    def queue_build():
+        try:
+            build_download_package.apply_async(args=[map_obj.pk])
+        except Exception as error:
+            # A broker outage must not fail the publication that just committed,
+            # and must not leave the row pending (which would block every retry
+            # until the task time limit had passed).
+            logger.exception(f"Could not queue the download package build of map {map_obj.pk}")
+            DownloadPackage.objects.filter(pk=package.pk, state=DownloadPackage.STATE_PENDING).update(
+                state=DownloadPackage.STATE_FAILED,
+                error=f"Could not queue the build: {error}"[:4000],
+                updated_at=datetime.datetime.now(datetime.timezone.utc),
+            )
+
+    transaction.on_commit(queue_build)
     return package, True

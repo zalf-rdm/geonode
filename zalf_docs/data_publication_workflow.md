@@ -46,7 +46,8 @@ Publication queues the build automatically, unless the dialog's *Build download 
 
 Resources whose data lives at an external URL — a document that is only a `doc_url`, or an off-site `data` link — are fetched into the archive as well; a service endpoint such as a harvested remote dataset is named in the manifest instead. A resource the build cannot obtain leaves the package usable and `incomplete` rather than failing it.
 
-> **Download packages have their own document: [`download_packages.md`](download_packages.md).** It covers the contents and layout of the archive, how external URLs are fetched and guarded, storage and the S3 handler, the activation switch, every `ZALF_DOWNLOAD_*` setting, all three management commands, the API endpoints, the admin pages, validation and troubleshooting.
+> **Download packages have their own document: [`download_packages.md`](download_packages.md).** It covers the contents and layout of the archive, how external URLs are fetched and guarded, storage and the S3 handler, the activation switch, every `ZALF_DOWNLOAD_*` setting, both management commands (`build_download_packages` and
+`download_package_status`), the API endpoints, the admin pages, validation and troubleshooting.
 
 ---
 

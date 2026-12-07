@@ -582,7 +582,7 @@ Statuses, least to most urgent:
 | `ok` | the object is there and its size matches the build. With `--deep`, its ZIP reads and its sha256 matches too. A note is added, without failing the check, if the content type is not `application/zip` or the attachment disposition is missing |
 | `ready` | `--db-only` only: the build recorded a package and nothing checked the storage. Not the same claim as `ok` |
 | `pending` | a build is queued or running. Not a fault |
-| `missing` | a published collection that never had a package (`--missing` only). Build it with `build_download_packages --missing-only` |
+| `missing` | a published collection that never had a package. Listed by default; build it with `build_download_packages --missing-only` |
 | `incomplete` | the package is there and downloadable, but the build could not obtain one or more resources — see the row's reason and `warnings`. **Not** counted as broken |
 | `stale` | still `pending`/`building` past `ZALF_DOWNLOAD_PACKAGE_TIME_LIMIT`: the worker died. A rebuild may be requested |
 | `failed` | the build itself failed; the last line of its error is shown |
@@ -656,7 +656,7 @@ s3p signurl "$B/<uuid>/<slug>.zip" +3600    # presigned URL, as the API hands ou
 ```
 
 One object per package, keyed `<prefix>/<uuid>/<map-slug>-<map-pk>.zip`, where
-the UUID is the asset's.
+the UUID is fresh for every upload.
 
 > **Deleting with `s3cmd` leaves the database behind.** The `DownloadPackage`
 > row and the `Asset` still point at the gone object, and the API keeps
@@ -730,7 +730,7 @@ because visitors' downloads are failing too.
 | `geonode/zalf/api/download_package_views.py` | the two endpoints |
 | `geonode/zalf/admin.py` | the changelist, both actions, the validation page |
 | `geonode/templates/zalf/admin/` | the changelist override and the validation page |
-| `geonode/zalf/tests/test_download_packages.py` | the whole feature, 132 tests |
+| `geonode/zalf/tests/test_download_packages.py` | the whole feature, 143 tests |
 
 Client side (`geonode-mapstore-client`):
 `js/plugins/PublishDataCollection.jsx` (the dialog checkbox and the steward

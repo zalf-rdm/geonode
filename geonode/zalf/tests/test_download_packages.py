@@ -23,7 +23,7 @@ from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from geonode.assets.utils import create_asset_and_link, get_default_asset
+from geonode.assets.utils import copy_assets_and_links, create_asset_and_link, get_default_asset
 from geonode.base.enumerations import SOURCE_TYPE_REMOTE
 from geonode.base.models import Link, LinkedResource, ResourceBase
 from geonode.base.populate_test_data import create_single_dataset, create_single_doc
@@ -253,6 +253,58 @@ class TestPackageContents(PackageTestBase):
         self.assertIn(f"datasets/{good.pk}-good_ds/soil.shp", names)
         self.assertFalse(any(f"{dataset.pk}-" in name for name in names))
 
+    def test_an_ogc_exception_content_type_is_a_warning_too(self):
+        """GeoServer may label an ExceptionReport application/vnd.ogc.se_xml."""
+        dataset = self.dataset("export_ogc_ds")
+        good = self.dataset("good_ogc_ds", [self.file("soil.shp", b"shape")])
+        publish(self.map)
+        publish(dataset)
+        publish(good)
+        response = mock.MagicMock(
+            status_code=200, headers={"Content-Type": "application/vnd.ogc.se_xml"}, text="<ExceptionReport/>"
+        )
+        response.__enter__.return_value = response
+
+        with mock.patch.object(download_packages.requests, "post", return_value=response):
+            package = self.build()
+
+        self.assertEqual(package.state, DownloadPackage.STATE_READY, package.error)
+        self.assertIn(str(dataset.pk), package.warnings)
+        self.assertIn(f"datasets/{good.pk}-good_ogc_ds/soil.shp", self.archive(package).namelist())
+
+    def test_a_geoserver_export_is_bounded_by_the_package_limit(self):
+        dataset = self.dataset("huge_export_ds")
+        publish(self.map)
+        publish(dataset)
+        response = mock.MagicMock(
+            status_code=200, headers={"Content-Type": "application/zip", "Content-Length": "2048"}
+        )
+        response.iter_content.return_value = [b"x" * 64]
+        response.__enter__.return_value = response
+
+        with (
+            override_settings(ZALF_DOWNLOAD_PACKAGE_MAX_BYTES=1024),
+            mock.patch.object(download_packages.requests, "post", return_value=response),
+        ):
+            package = self.build()
+
+        self.assertEqual(package.state, DownloadPackage.STATE_FAILED)
+        self.assertIn("more than the 1024", package.error)
+
+    def test_a_geoserver_export_gets_the_extension_its_mime_type_implies(self):
+        dataset = self.dataset("geojson_export_ds")
+        publish(self.map)
+        publish(dataset)
+        response = mock.MagicMock(status_code=200, headers={"Content-Type": "application/geo+json"})
+        response.iter_content.return_value = [b"{}"]
+        response.__enter__.return_value = response
+
+        with mock.patch.object(download_packages.requests, "post", return_value=response):
+            package = self.build()
+
+        self.assertEqual(package.state, DownloadPackage.STATE_READY, package.error)
+        self.assertIn(f"datasets/{dataset.pk}-geojson_export_ds/{dataset.pk}.geojson", self.archive(package).namelist())
+
     def test_nothing_public_fails_instead_of_storing_an_empty_package(self):
         self.dataset("unpublished", [self.file("x.shp")])
         publish(self.map)
@@ -287,6 +339,17 @@ class TestPackageContents(PackageTestBase):
         self.assertFalse(type(first).objects.filter(pk=first.pk).exists())
         self.assertFalse(os.path.exists(first_file))
         self.assertFalse(os.listdir(self.build_root))
+
+    def test_an_unwritable_build_root_records_a_failure_instead_of_sticking(self):
+        dataset = self.dataset("ds", [self.file("a.shp")])
+        publish(self.map)
+        publish(dataset)
+
+        with mock.patch.object(download_packages.os, "makedirs", side_effect=OSError("read-only filesystem")):
+            package = self.build()
+
+        self.assertEqual(package.state, DownloadPackage.STATE_FAILED)
+        self.assertIn("read-only filesystem", package.error)
 
     def test_a_remote_dataset_is_skipped_instead_of_failing_the_build(self):
         """
@@ -337,6 +400,18 @@ class TestTriggers(PackageTestBase):
         self.assertEqual(package.pk, again.pk)
         self.assertEqual(package.state, DownloadPackage.STATE_PENDING)
         apply_async.assert_called_once_with(args=[self.map.pk])
+
+    def test_a_broker_failure_marks_the_package_failed_without_raising(self):
+        with mock.patch(
+            "geonode.zalf.tasks.build_download_package.apply_async", side_effect=RuntimeError("broker down")
+        ):
+            with self.captureOnCommitCallbacks(execute=True):
+                package, started = download_packages.request_build(self.map, user=self.admin)
+
+        self.assertTrue(started)
+        package.refresh_from_db()
+        self.assertEqual(package.state, DownloadPackage.STATE_FAILED)
+        self.assertIn("broker down", package.error)
 
     def test_a_stale_build_can_be_restarted(self):
         DownloadPackage.objects.create(map=self.map, state=DownloadPackage.STATE_BUILDING)
@@ -1221,6 +1296,57 @@ class TestMapDeletion(PackageTestBase):
         self.assertIn("no DownloadPackage row references", output)
 
 
+class TestMapCopy(PackageTestBase):
+    """A package is derived data: cloning a map must not clone it."""
+
+    def built(self):
+        dataset = self.dataset("copy_ds", [self.file("a.shp", b"shape")])
+        publish(self.map)
+        publish(dataset)
+        package = self.build()
+        self.assertEqual(package.state, DownloadPackage.STATE_READY, package.error)
+        return package
+
+    def test_map_copy_succeeds_with_a_local_package(self):
+        from geonode.resource.manager import resource_manager
+
+        package = self.built()
+
+        cloned = resource_manager.copy(self.map, owner=self.owner)
+
+        self.assertIsNotNone(cloned)
+        self.assertFalse(cloned.link_set.filter(asset__type=download_packages.PACKAGE_ASSET_TYPE).exists())
+        self.assertFalse(DownloadPackage.objects.filter(map=cloned).exists())
+        self.assertTrue(DownloadPackage.objects.filter(asset_id=package.asset_id).exists())
+
+    def test_an_s3_package_is_not_copied(self):
+        asset = S3Asset.objects.create(
+            title="Download package",
+            type=download_packages.PACKAGE_ASSET_TYPE,
+            owner=self.owner,
+            bucket="packages",
+            key="download-packages/abc/soil-1.zip",
+        )
+        Link.objects.create(
+            resource=self.map,
+            asset=asset,
+            url="http://example.test/assets/1/link",
+            link_type="data",
+            extension="zip",
+            name="Download package",
+            mime="application/zip",
+        )
+        target = Map.objects.create(owner=self.owner, title="copy-target")
+
+        with mock.patch("geonode.zalf.s3_assets.s3_client") as s3_client:
+            copied = copy_assets_and_links(self.map, target=target)
+
+        self.assertEqual(copied, [])
+        s3_client.return_value.copy.assert_not_called()
+        self.assertFalse(target.link_set.filter(asset__type=download_packages.PACKAGE_ASSET_TYPE).exists())
+        self.assertEqual(asset.location, [])
+
+
 @override_settings(
     ZALF_DOWNLOAD_EXTERNAL_FETCH=True,
     ZALF_DOWNLOAD_EXTERNAL_ALLOWED_HOSTS=[],
@@ -1639,6 +1765,27 @@ class TestExternalDataInPackages(PackageTestBase):
 
         self.assertEqual(package.state, DownloadPackage.STATE_READY, package.error)
         self.assertIn("not on disk", package.warnings)
+        self.assertEqual(checks.check_package(package).status, checks.INCOMPLETE)
+
+    def test_a_partially_missing_local_asset_is_not_packaged(self):
+        """
+        A .shp without its .dbf is unusable; packaging the surviving files
+        silently would be worse than skipping the resource with a warning.
+        """
+        dataset = self.dataset("partial_ds", [self.file("soil.shp", b"shape"), self.file("soil.dbf", b"table")])
+        good = self.dataset("good_ds", [self.file("other.shp", b"shape")])
+        publish(self.map)
+        publish(dataset)
+        publish(good)
+        os.remove(get_default_asset(dataset).location[1])
+
+        package = self.build()
+
+        self.assertEqual(package.state, DownloadPackage.STATE_READY, package.error)
+        self.assertIn("soil.dbf", package.warnings)
+        names = self.archive(package).namelist()
+        self.assertFalse(any(f"datasets/{dataset.pk}-" in name for name in names), names)
+        self.assertIn(f"datasets/{good.pk}-good_ds/other.shp", names)
         self.assertEqual(checks.check_package(package).status, checks.INCOMPLETE)
 
     def test_a_collection_of_only_unfetchable_references_still_fails(self):
