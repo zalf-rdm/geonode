@@ -29,7 +29,7 @@ from geonode.base.enumerations import EventType
 from geonode.storage.manager import storage_manager
 
 # Django functionality
-from django.http import HttpResponse
+from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404
 from django.template import loader
 from django.utils.translation import gettext_lazy as _
@@ -82,6 +82,17 @@ def get_download_response(request, docid, attachment=False):
     filename = slugify(os.path.splitext(os.path.basename(document.title))[0])
 
     asset = get_default_asset(document)
+    if asset is None:
+        # ZALF (zalf-rdm/geonode#659): a document whose only content is a URL has
+        # no stored file, and upstream walks straight into
+        # get_handler(None).get_download_handler() -> AttributeError, so the
+        # Download button on its landing page answers 500. Send the visitor to
+        # where the content actually is, which is what Document.href already
+        # reports for such a document.
+        if document.doc_url:
+            return HttpResponseRedirect(document.doc_url)
+        raise Http404("This document has no file to download")
+
     asset_handler = asset_handler_registry.get_handler(asset)
     download_handler = asset_handler.get_download_handler(asset)
     if attachment and hasattr(download_handler, "create_raw_response"):
