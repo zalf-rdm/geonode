@@ -13,6 +13,11 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+# Derived assets are generated from a resource rather than deposited on it, so a
+# copy of the resource must not copy them: the clone would point at a stale
+# derivative with no owning state. ZALF download packages are rebuilt for a map.
+NON_COPYABLE_ASSET_TYPES = frozenset({"download_package"})
+
 
 def get_perms_response(request, asset: Asset):
     user = request.user
@@ -206,7 +211,11 @@ def create_asset_and_link_dict(resource, values: dict, clone_files=True):
 
 def copy_assets_and_links(resource, target=None) -> list:
     assets_and_links = []
-    links_with_assets = Link.objects.filter(resource=resource, asset__isnull=False).prefetch_related("asset")
+    links_with_assets = (
+        Link.objects.filter(resource=resource, asset__isnull=False)
+        .exclude(asset__type__in=NON_COPYABLE_ASSET_TYPES)
+        .prefetch_related("asset")
+    )
 
     for link in links_with_assets:
         link.asset = asset_handler_registry.get_handler(link.asset).clone(link.asset)
