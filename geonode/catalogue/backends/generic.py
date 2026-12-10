@@ -28,6 +28,7 @@ from owslib.util import http_post
 from owslib.etree import etree as dlxml
 from owslib.fes import PropertyIsLike, BBox
 from geonode.catalogue.backends.base import BaseCatalogueBackend
+from geonode.catalogue.backends.bonares import BONARES_NAMESPACE
 from geonode.metadata.manager import metadata_manager
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,9 @@ logger = logging.getLogger(__name__)
 TIMEOUT = 10
 METADATA_FORMATS = {
     "Atom": ("atom:entry", "http://www.w3.org/2005/Atom"),
+    # ZALF: BonaRes profile (issue #919). The record root stays gmd:MD_Metadata; the
+    # identification class and the bnr:* elements are what make it a BonaRes document.
+    "BonaRes": ("bnr:MD_Metadata", BONARES_NAMESPACE),
     "DataCite": ("csw:Record", "http://datacite.org/schema/kernel-4"),
     "DIF": ("dif:DIF", "http://gcmd.gsfc.nasa.gov/Aboutus/xml/dif/"),
     "Dublin Core": ("csw:Record", "http://www.opengis.net/cat/csw/2.0.2"),

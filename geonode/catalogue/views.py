@@ -28,6 +28,7 @@ from django.views.decorators.csrf import csrf_exempt
 from pycsw import server
 from guardian.shortcuts import get_objects_for_user
 from geonode.catalogue.backends.pycsw_local import CONFIGURATION
+from geonode.catalogue.backends.bonares import register_outputschema
 from geonode.base.models import ResourceBase
 from geonode.layers.models import Dataset
 from geonode.base.auth import get_or_create_token
@@ -186,6 +187,10 @@ def csw_global_dispatch(request, dataset_filter=None, config_updater=None):
                 mdict["repository"]["filter"] += f" AND {groups_filter}"
 
         csw = server.Csw(mdict, env, version="2.0.2")
+
+        # ZALF: expose the BonaRes profile as an additional output schema (issue #919).
+        # dispatch_wsgi() builds pycsw's schema list from csw.outputschemas.
+        register_outputschema(csw)
 
         content = csw.dispatch_wsgi()
 

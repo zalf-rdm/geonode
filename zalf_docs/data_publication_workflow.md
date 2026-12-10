@@ -222,6 +222,10 @@ GET returns a metadata diff between the map and each linked resource (`?resource
 
 Returns DataCite XML for a resource (`application/xml`). Public endpoint. 404 if the resource or the pycsw DataCite backend is unavailable.
 
+#### GET `/api/v2/metadata_download/{pk}/{format}/`
+
+Returns a standalone metadata XML file for the landing page (#385). Supported formats: `iso` (default, from the stored `metadata_xml`), `bonares` (the BonaRes profile from #919), `datacite` and `dublin-core` (generated through pycsw and unwrapped from the CSW `GetRecordById` envelope). Follows the resource's own read permission, sets a slugged `Content-Disposition` filename, and answers 404 for an unknown format or an unavailable record. No PDF output exists.
+
 #### GET `/api/v2/datacite-prefixes/`
 
 Returns `{"prefixes": [...]}` — DOI prefixes available to the authenticated user. Prefixes are fetched from the DataCite API per account and cached for 1 hour.

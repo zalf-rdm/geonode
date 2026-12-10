@@ -25,6 +25,7 @@ from owslib.iso import MD_Metadata
 from pycsw import server
 from geonode.catalogue.backends.generic import CatalogueBackend as GenericCatalogueBackend
 from geonode.catalogue.backends.generic import METADATA_FORMATS
+from geonode.catalogue.backends.bonares import register_outputschema
 from shapely.errors import ShapelyError
 
 logger = logging.getLogger(__name__)
@@ -66,7 +67,7 @@ CONFIGURATION = {
 class CatalogueBackend(GenericCatalogueBackend):
     def __init__(self, *args, **kwargs):
         GenericCatalogueBackend.__init__(CatalogueBackend, self, *args, **kwargs)
-        self.catalogue.formats = ["Atom", "DataCite", "DIF", "Dublin Core", "ebRIM", "FGDC", "ISO"]
+        self.catalogue.formats = ["Atom", "BonaRes", "DataCite", "DIF", "Dublin Core", "ebRIM", "FGDC", "ISO"]
         self.catalogue.local = True
 
     def remove_record(self, uuid):
@@ -131,6 +132,13 @@ class CatalogueBackend(GenericCatalogueBackend):
             # Fallback: search anywhere in the tree
             resource_el = root.find(f".//{{{DATACITE_NS}}}resource")
         if resource_el is None:
+            # pycsw's own DataCite output plugin writes an unqualified
+            # <resource> element: util.nspath_eval() leaves an unprefixed name
+            # alone, so the namespaced lookups above never match it. Without
+            # this fallback every DataCite download answered 404 even though
+            # the CSW record itself was present (zalf-rdm/geonode#385).
+            resource_el = root.find(".//resource")
+        if resource_el is None:
             return None
 
         return dlxml.tostring(resource_el, encoding="unicode")
@@ -187,6 +195,11 @@ class CatalogueBackend(GenericCatalogueBackend):
 
         # init pycsw
         csw = server.Csw(mdict, version="2.0.2")
+
+        # ZALF: expose the BonaRes profile as an additional output schema (issue #919).
+        # pycsw builds its allowed/listed schemas in dispatch(), so registering on the
+        # instance is enough.
+        register_outputschema(csw)
 
         # fake HTTP method
         csw.requesttype = "GET"

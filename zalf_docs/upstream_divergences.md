@@ -208,6 +208,40 @@ Unpublished resources are excluded in `GeoNodeRepository._get_repo_filter()` rat
 default `PYCSW["FILTER"]`, so a deployment overriding that setting cannot accidentally expose
 them (#706).
 
+### 4.6 BonaRes output schema (additive behaviour, three upstream files touched)
+
+`geonode/catalogue/backends/bonares.py` registers an additional CSW `outputSchema`,
+`http://www.bonares.de/gmd`, which serves the BonaRes profile: the ISO record plus
+`bnr:fundingReference` and `bnr:dataSchema` (the attribute data dictionary). Requested with
+`&outputschema=http://www.bonares.de/gmd`; the default request is unchanged and still returns
+the GDI-DE ISO record.
+
+It cannot be folded into the ISO record: `gmd:MD_DataIdentification` is a closed
+`xs:sequence` with no `xs:any`, so `bnr:dataSchema` makes the document invalid against
+`gmd.xsd`. The two representations must be separate documents, which is why this is an output
+schema like DataCite rather than extra elements in `zalf_metadata.xml`.
+
+Unlike most ZALF work there is no way to do this purely additively — pycsw only knows the
+schemas it is told about — so three upstream files carry a one-line ZALF hook:
+
+| File | Change |
+|---|---|
+| `geonode/catalogue/backends/generic.py` | `METADATA_FORMATS["BonaRes"]` entry (drives the per-resource download links) |
+| `geonode/catalogue/backends/pycsw_local.py` | `"BonaRes"` in `self.catalogue.formats`, `register_outputschema(csw)` after constructing `Csw` |
+| `geonode/catalogue/views.py` | `register_outputschema(csw)` in `csw_global_dispatch`, the HTTP endpoint |
+
+`register_outputschema()` only adds the module to `csw.outputschemas`; pycsw builds both its
+allowed-value list and the GetCapabilities entry from that in `dispatch()`. It must therefore
+be called after `Csw(...)` and before dispatch, which is what the two hooks do. There is no
+permission gate: `outputschema` is a query parameter, and blocking it would need fork-only code
+in the dispatch path.
+
+The record is generated from `CATALOG_METADATA_TEMPLATE` and extended in place, rather than
+from a second template: the ISO record is the GDI-DE-conformant part, and duplicating its 650
+lines would let the two outputs drift. A resource with uploaded-and-preserved XML therefore
+gets a BonaRes record derived from the template, not from its own document — the stored XML is
+never modified.
+
 ## 5. Metadata editor saves the concrete instance (patched)
 
 [metadata/api/views.py](../geonode/metadata/api/views.py) — the view holds a bare `ResourceBase`
@@ -437,6 +471,7 @@ See [`data_publication_workflow.md`](data_publication_workflow.md).
 | 2026-10-15 | Plain devcontainer fixed like the ORCID one: the 3-space-indented `rabbitmq:` override broke YAML parsing and the service no longer exists, now overrides `redis`. | `.devcontainer/docker-compose.yml` |
 | 2026-10-15 | DOI target (#823): DataCite `url` is now `{SITEURL}/landing/<uuid>/`, a fork-only route that redirects to the landing page (`#/landing/<map|tabular-collection|dataset|document>/<pk>`). GeoNode's `/catalogue/uuid/<uuid>` (previous target) redirects to the viewer, so a data collection DOI opened the map instead of its landing page. Fork-only files only. | `geonode/zalf/views.py`, `geonode/zalf/urls.py`, `geonode/zalf/api/datacite.py`, `geonode/zalf/tests/test_landing_redirect.py`, `geonode/zalf/tests/test_datacite.py` |
 | 2026-10-15 | Landing page counters (#823): `popular_count` and `download_count` are returned again by the resource API as read-only fields (the 5.0.3 merge had dropped them, so the landing page always showed none). New fork-only endpoint `POST /api/v2/resources/<pk>/view/` counts landing page visits for all resource types — GeoNode only counted the dataset embed page, so maps/data collections stayed at 0. Owner and superusers are not counted, each resource once per browser session. **Upstream file touched:** `geonode/base/api/serializers.py` (two read-only fields). | `geonode/base/api/serializers.py`, `geonode/zalf/api/views.py`, `geonode/zalf/api/urls.py`, `geonode/zalf/tests/test_view_counter.py` |
+| 2026-12-10 | **Metadata download on the landing page (#385).** New fork-only endpoint `GET /api/v2/metadata_download/<pk>/<format>/` serves the resource metadata as a standalone XML file in `iso` (default), `bonares`, `datacite` or `dublin-core`; the record follows the resource's own read permission, the response carries a slugged `Content-Disposition` filename, and unavailable records answer 404. ISO uses the stored `metadata_xml`; BonaRes reuses the profile builder from §4.6 (#919); DataCite and Dublin Core are generated through pycsw and unwrapped from the CSW `GetRecordById` envelope (Dublin Core arrives as a `csw:SummaryRecord`). The same change fixes a real DataCite bug: pycsw's DataCite output plugin emits an **unqualified** `<resource>` element, while `get_datacite_record()` searched only for the namespaced one, so every DataCite download (and the DOI registration fallback) answered 404 despite the CSW record being present. PDF is **not** offered — GeoNode has no metadata PDF renderer. **Upstream files touched:** `geonode/catalogue/backends/pycsw_local.py` (the unqualified-element fallback). | `geonode/catalogue/backends/pycsw_local.py`, `geonode/zalf/api/{views.py,urls.py,metadata_download.py}`, `geonode/zalf/tests/test_metadata_download.py` |
 | 2026-10-15 | Metadata editor (#810): "Metadata License" added to the GN5 editor right after License — `zalf.json` entry handled by `ZalfHandler`, reusing `LicenseSubHandler` and the existing licenses autocomplete (the model field existed but was never in the schema). Category made optional (`geonode:required: false` in `zalf.json`). **Upstream file touched:** `locale/de/LC_MESSAGES/django.po/.mo` — the German description "license of the metadata" was a fuzzy guess ("Lizenz des Datensatzes") and is now "Lizenz der Metadaten". The obsolete entry `#~ msgid "Search"` was removed: it duplicated the new "Search" from #828 and made `msgfmt` fail, so the `.mo` could not be compiled from the `.po`. | `geonode/metadata/schemas/zalf.json`, `geonode/metadata/handlers/zalf.py`, `geonode/metadata/tests/test_zalf_handler.py`, `geonode/locale/de/LC_MESSAGES/django.po`, `django.mo` |
 | 2026-10-21 | Data Policy page replaced (#846). The page reproduced a whole invented policy (nine numbered sections) that was never an actual ZALF or BonaRes document; it is now a short overview of the two real policies, each section linking to the published original rather than restating it. Both documents were verified against DataCite. **The ZALF link uses the Zenodo concept DOI** `10.5281/zenodo.7634986` rather than the version DOI `…7634987` given in the issue, so the page follows the policy when ZALF publishes a revision instead of pinning to the 2023 version (both resolve to the same record today). The official title of that document is German ("Richtlinie 01/2023 zum Umgang mit Forschungsdaten …"), so it is shown next to the English label — otherwise an English-page reader opens a German PDF unannounced. Hero renamed to the plural "Data Policies" per the issue's proposed content, while the navigation entry stays "Data Policy". Fork-only file; template-only, no theme CSS. | `geonode/templates/data_policy.html` |
 | 2026-10-20 | Publications page rewritten (#841, #820). The previous five entries were placeholders — invented authors, journals and DOIs (#821) — and are replaced by the five real publications the issue lists, grouped into Scientific Publications, Guidelines and Technical Publications & Documentation, newest first, each title linking to its DOI. Every title, author list, year and venue was checked against Crossref (3) and DataCite (2), and the titles are reproduced as the registries hold them; **the Guidelines entry's author order was corrected** to the DataCite record (Svoboda, Hoffmann, Specka, Schmidt, Atemkeng, Meier — the issue listed the same six people in a different order). The hero keeps the short title "Publications" with a subtitle scoping the page to the repository and its services, which is what #820 asked for; the long `<h2>` in `.page-header` is reworded to match but stays invisible, since the theme sets `.zalf-institutional-content .page-header { display: none }`. Fork-only file, and template-only on purpose — the entry separators reuse the existing `hr` style rather than adding theme CSS, so the page does not wait on a `geonode-mapstore-client` package rebuild. | `geonode/templates/publications.html` |
