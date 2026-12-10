@@ -7,6 +7,7 @@ from geonode.zalf.api.views import (
     count_resource_view,
     datacite_metadata_view,
     datacite_prefixes_view,
+    metadata_download_view,
 )
 from geonode.zalf.api.download_package_views import download_package_file_view, download_package_view
 from geonode.zalf.api.cms_views import (
@@ -61,5 +62,10 @@ urlpatterns = [
     # Markdown preview (staff only)
     re_path(r"^cms/preview-markdown/$", preview_markdown, name="cms_preview_markdown"),
     re_path(r"^datacite_metadata/(?P<pk>\d+)/$", datacite_metadata_view, name="datacite_metadata"),
+    re_path(
+        r"^metadata_download/(?P<pk>\d+)/(?P<metadata_format>[a-z-]+)/$",
+        metadata_download_view,
+        name="metadata_download",
+    ),
     re_path(r"^datacite-prefixes/$", datacite_prefixes_view, name="datacite_prefixes"),
 ]

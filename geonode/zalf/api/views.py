@@ -4,6 +4,7 @@ import datetime
 from django.db.models import F
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils.text import slugify
 from django.utils.translation import gettext_lazy as _
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, BadRequest, ValidationError
@@ -26,6 +27,11 @@ from geonode.zalf.api.datacite import (
     get_datacite_account_for_prefix,
     get_datacite_xml,
     get_doi_prefixes_for_user,
+)
+from geonode.zalf.api.metadata_download import (
+    METADATA_DOWNLOAD_FORMATS,
+    get_bonares_xml,
+    get_dublin_core_xml,
 )
 
 logger = logging.getLogger(__name__)
@@ -438,6 +444,44 @@ def datacite_metadata_view(request, pk):
     if not xml:
         return Response({"detail": "DataCite XML not available."}, status=status.HTTP_404_NOT_FOUND)
     return HttpResponse(xml, content_type="application/xml")
+
+
+@api_view(["GET"])
+@authentication_classes(allowed_authentication_classes)
+def metadata_download_view(request, pk, metadata_format):
+    """Download a resource's metadata record as XML.
+
+    Supported formats are ``iso`` (the default on the landing page),
+    ``datacite`` and ``dublin-core``.  The record follows the resource's own
+    read permission; unavailable records answer 404 rather than an empty file.
+    """
+    resource = get_object_or_404(ResourceBase, pk=pk)
+    if not request.user.has_perm("base.view_resourcebase", resource.get_self_resource()):
+        raise Http404("Resource does not exist")
+
+    label = METADATA_DOWNLOAD_FORMATS.get(metadata_format)
+    if not label:
+        raise Http404("Unsupported metadata format.")
+
+    if metadata_format == "iso":
+        xml = resource.metadata_xml
+    elif metadata_format == "bonares":
+        xml = get_bonares_xml(resource)
+    elif metadata_format == "datacite":
+        xml = get_datacite_xml(resource)
+    else:
+        xml = get_dublin_core_xml(resource)
+
+    if not xml or not xml.strip():
+        return Response(
+            {"detail": f"{label} metadata not available."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    filename = f"{slugify(resource.title) or f'resource-{resource.pk}'}-{metadata_format}.xml"
+    response = HttpResponse(xml, content_type="application/xml")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
 
 
 @api_view(["GET"])
