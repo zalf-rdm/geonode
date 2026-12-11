@@ -90,6 +90,25 @@ from geonode.storage.manager import storage_manager
 
 logger = logging.getLogger(__name__)
 
+# Rich-text metadata is stored as HTML, but the `raw_*` fields, CSW records and
+# the server metadata page need plain text. `<sub>`/`<sup>` carry meaning that
+# has no textual marker once the tags are gone ("ET0" vs "ET₀", "1st" vs
+# "1ˢᵗ"), so their content is translated to Unicode before the tags are
+# stripped. Characters without a Unicode equivalent are left unchanged.
+# See https://github.com/zalf-rdm/geonode/issues/685.
+_SUBSCRIPT_TRANSLATION = str.maketrans(
+    "0123456789+-=()aehijklmnoprstuvxβγρφχ",
+    "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓᵦᵧᵨᵩᵪ",
+)
+_SUPERSCRIPT_TRANSLATION = str.maketrans(
+    "0123456789+-=()abcdefghijklmnoprstuvwxyz",
+    "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ",
+)
+_SUB_RE = re.compile(r"<sub\b[^>]*>(.*?)</sub\s*>", re.IGNORECASE | re.DOTALL)
+_SUP_RE = re.compile(r"<sup\b[^>]*>(.*?)</sup\s*>", re.IGNORECASE | re.DOTALL)
+# Block boundaries separate words; without this, "</p><p>" glues two words.
+_BLOCK_BREAK_RE = re.compile(r"<\s*br\s*/?\s*>|</\s*(?:p|div|li|tr|h[1-6])\s*>", re.IGNORECASE)
+
 
 class ContactRole(models.Model):
     """
@@ -1350,9 +1369,21 @@ class ResourceBase(PolymorphicModel, PermissionLevelMixin, ItemBase):
     def _remove_html_tags(self, attribute_str):
         _attribute_str = attribute_str
         try:
+            # Keep the meaning of <sub>/<sup> before their tags are removed.
+            # The content is unescaped first so `&#48;` becomes "0" and is then
+            # translated like a literal one.
+            _attribute_str = _SUB_RE.sub(
+                lambda match: html.unescape(match.group(1)).translate(_SUBSCRIPT_TRANSLATION),
+                attribute_str,
+            )
+            _attribute_str = _SUP_RE.sub(
+                lambda match: html.unescape(match.group(1)).translate(_SUPERSCRIPT_TRANSLATION),
+                _attribute_str,
+            )
+            _attribute_str = _BLOCK_BREAK_RE.sub(" ", _attribute_str)
             pattern = re.compile("<.*?>")
             _attribute_str = html.unescape(
-                re.sub(pattern, "", attribute_str).replace("\n", " ").replace("\r", "").strip()
+                re.sub(pattern, "", _attribute_str).replace("\n", " ").replace("\r", "").strip()
             )
         except Exception:
             if attribute_str:
