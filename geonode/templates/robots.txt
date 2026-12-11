@@ -1,6 +1,27 @@
+{% if allow_indexing %}# Public content: search engines and AI answer engines may index it.
 User-agent: *
-
-Disallow: /cgi-bin/
+Allow: /
+Disallow: /admin/
+Disallow: /account/
 Disallow: /api/
-Disallow: /static/
+Disallow: /api/o/
 Disallow: /uploaded/
+Disallow: /static/
+Disallow: /cgi-bin/
+
+# Model-training crawlers are asked to opt out. This is a policy default, not
+# an access control; see zalf_docs/robots_and_llms_txt.md before changing it.
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: Google-Extended
+User-agent: CCBot
+User-agent: Bytespider
+User-agent: anthropic-ai
+Disallow: /
+
+Sitemap: {{ site_url }}/sitemap.xml
+{% else %}# Non-production deployment (ZALF_ROBOTS_ALLOW_INDEXING=False): keep the
+# whole instance out of search engines.
+User-agent: *
+Disallow: /
+{% endif %}

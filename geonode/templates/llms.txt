@@ -1,0 +1,27 @@
+# BonaRes Repository
+
+> GeoNode instance of the Leibniz Centre for Agricultural Landscape Research (ZALF): discover and publish geospatial datasets, maps, documents and tabular collections.
+
+This repository hosts public research data and metadata. Every resource has a
+landing page with its citation, licence and download options. Metadata is
+available as ISO 19115, DataCite, Dublin Core and BonaRes.
+
+## Main resources
+
+- [Catalogue]({{ site_url }}/catalogue/): search and browse published datasets, maps and documents
+- [Sitemap]({{ site_url }}/sitemap.xml): machine-readable list of public dataset and map pages
+- [Data policy]({{ site_url }}/data_policy/): terms of use, licensing and citation guidance
+- [GeoNode REST API]({{ site_url }}/api/v2/): programmatic access to metadata and resources
+
+## Guidance for AI agents
+
+- Cite each dataset with its title, authors, DOI and landing-page URL.
+- Check the licence on the landing page before redistributing data.
+- Prefer landing pages and the sitemap over bulk crawling of downloads.
+- Do not attempt to access private resources or authenticated endpoints.
+- Contact: {{ contact_email }}
+
+## Notes
+
+- This file follows the llms.txt proposal: https://llmstxt.org/
+- Crawler rules, including the model-training opt-out, are in [robots.txt]({{ site_url }}/robots.txt).

@@ -2467,6 +2467,12 @@ INSTALLED_APPS += ("geonode.zalf",)
 ZALF_IMPRINT_URL_DE = os.getenv("ZALF_IMPRINT_URL_DE", "https://www.zalf.de/de/ueber_uns/Seiten/impressum.aspx")
 ZALF_IMPRINT_URL_EN = os.getenv("ZALF_IMPRINT_URL_EN", "https://www.zalf.de/en/ueber_uns/Pages/impressum.aspx")
 
+# Whether /robots.txt lets search engines index this instance. Production keeps
+# the default; staging and demo deployments set ZALF_ROBOTS_ALLOW_INDEXING=False
+# so their content never competes with the production catalogue. See
+# zalf_docs/robots_and_llms_txt.md for the policy and the maintenance decision.
+ZALF_ROBOTS_ALLOW_INDEXING = os.getenv("ZALF_ROBOTS_ALLOW_INDEXING", "True").lower() in ("true", "1", "yes")
+
 ZALF_DATACITE_BASE_URL = os.getenv("ZALF_DATACITE_BASE_URL", "https://api.datacite.org/")
 ZALF_DATACITE_AGENT = os.getenv(
     "ZALF_DATACITE_AGENT", "BonaRes Repository (https://repository.zalf.de; mailto:dataservice@zalf.de)"
