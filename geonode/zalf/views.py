@@ -144,10 +144,11 @@ def robots_txt(request):
     content = render_to_string(
         "robots.txt",
         {
-            "site_url": settings.SITEURL.rstrip("/"),
-            # getattr matches the documented default, so a deployment with a
-            # settings module that does not define the key still gets a
-            # robots.txt instead of a 500.
+            # getattr matches the documented defaults, so a deployment with a
+            # settings module that does not define the keys still gets a
+            # robots.txt instead of a 500. Without SITEURL the links are
+            # relative, which is still valid robots.txt.
+            "site_url": getattr(settings, "SITEURL", "").rstrip("/"),
             "allow_indexing": getattr(settings, "ZALF_ROBOTS_ALLOW_INDEXING", True),
         },
     )
@@ -166,9 +167,9 @@ def llms_txt(request):
     content = render_to_string(
         "llms.txt",
         {
-            "site_url": settings.SITEURL.rstrip("/"),
-            # The repository address is the documented fallback, so a settings
-            # module without the theme setting still serves the file.
+            # Same fallbacks as robots_txt: no SITEURL yields relative links,
+            # and the repository address is the documented contact default.
+            "site_url": getattr(settings, "SITEURL", "").rstrip("/"),
             "contact_email": getattr(settings, "THEME_ACCOUNT_CONTACT_EMAIL", "repository@zalf.de"),
         },
     )

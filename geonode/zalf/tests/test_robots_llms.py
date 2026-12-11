@@ -106,3 +106,21 @@ class TestLlmsTxt(TestCase):
         response = self.client.get("/llm.txt")
         self.assertEqual(response.status_code, 301)
         self.assertEqual(response["Location"], "/llms.txt")
+
+
+class TestMissingOptionalSettings(TestCase):
+    """Both endpoints must degrade gracefully when a deployment's settings
+    module does not derive from geonode.settings (review finding): an empty
+    stub must still render, with relative links rather than a 500."""
+
+    def test_endpoints_render_with_an_empty_settings_stub(self):
+        with mock.patch("geonode.zalf.views.settings", SimpleNamespace()):
+            robots = self.client.get("/robots.txt")
+            llms = self.client.get("/llms.txt")
+
+        self.assertEqual(robots.status_code, 200)
+        self.assertIn(b"Sitemap: /sitemap.xml", robots.content)
+
+        self.assertEqual(llms.status_code, 200)
+        self.assertIn(b"- [Catalogue](/catalogue/)", llms.content)
+        self.assertIn(b"repository@zalf.de", llms.content)
