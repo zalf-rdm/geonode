@@ -6,6 +6,9 @@ the only per-deployment switch is ZALF_ROBOTS_ALLOW_INDEXING. These tests pin
 the content type, the crawler groups, the switch and the llm.txt alias.
 """
 
+from types import SimpleNamespace
+from unittest import mock
+
 from django.test import TestCase, override_settings
 
 SITE_URL = "https://repository.example.org/"
@@ -45,6 +48,15 @@ class TestRobotsTxt(TestCase):
             with self.subTest(agent=agent):
                 self.assertIn(f"User-agent: {agent}", body)
 
+    def test_a_settings_module_without_the_key_falls_back_to_indexing(self):
+        """A deployment that does not derive its settings from geonode.settings
+        must still get a robots.txt instead of a 500 (review finding)."""
+        stub = SimpleNamespace(SITEURL=SITE_URL)
+        with mock.patch("geonode.zalf.views.settings", stub):
+            body = self.get_body()
+        self.assertIn("Allow: /", body)
+        self.assertIn("Sitemap:", body)
+
     @override_settings(ZALF_ROBOTS_ALLOW_INDEXING=False)
     def test_a_non_production_deployment_disallows_everything(self):
         body = self.get_body()
@@ -76,6 +88,13 @@ class TestLlmsTxt(TestCase):
             with self.subTest(path=path):
                 self.assertIn(f"https://repository.example.org/{path}", body)
         self.assertIn(CONTACT, body)
+
+    def test_a_settings_module_without_the_contact_email_uses_the_repository_address(self):
+        """Review finding: the theme setting is not guaranteed to exist."""
+        stub = SimpleNamespace(SITEURL=SITE_URL)
+        with mock.patch("geonode.zalf.views.settings", stub):
+            body = self.get_body()
+        self.assertIn("Contact: repository@zalf.de", body)
 
     @override_settings(SITEURL="https://repository.example.org")
     def test_siteurl_without_trailing_slash_does_not_produce_double_slashes(self):

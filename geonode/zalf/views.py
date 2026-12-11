@@ -145,7 +145,10 @@ def robots_txt(request):
         "robots.txt",
         {
             "site_url": settings.SITEURL.rstrip("/"),
-            "allow_indexing": settings.ZALF_ROBOTS_ALLOW_INDEXING,
+            # getattr matches the documented default, so a deployment with a
+            # settings module that does not define the key still gets a
+            # robots.txt instead of a 500.
+            "allow_indexing": getattr(settings, "ZALF_ROBOTS_ALLOW_INDEXING", True),
         },
     )
     return HttpResponse(content, content_type="text/plain; charset=utf-8")
@@ -164,7 +167,9 @@ def llms_txt(request):
         "llms.txt",
         {
             "site_url": settings.SITEURL.rstrip("/"),
-            "contact_email": settings.THEME_ACCOUNT_CONTACT_EMAIL,
+            # The repository address is the documented fallback, so a settings
+            # module without the theme setting still serves the file.
+            "contact_email": getattr(settings, "THEME_ACCOUNT_CONTACT_EMAIL", "repository@zalf.de"),
         },
     )
     return HttpResponse(content, content_type="text/plain; charset=utf-8")
