@@ -559,11 +559,13 @@ msgid ""
 "SIGNAL)"
 msgstr ""
 
-#: geonode/base/models.py:781
+#: geonode/base/models.py:842
 msgid ""
 "Name of the hierarchy levels for which the metadata is provided. (e.g. "
 "signal)"
 msgstr ""
+"Name der Hierarchieebenen, für die die Metadaten bereitgestellt werden. "
+"(z. B. signal)"
 
 #: geonode/base/models.py:790
 msgid "Display Name"
