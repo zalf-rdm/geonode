@@ -737,11 +737,13 @@ msgid ""
 "Other description information that does not fit into an existing category"
 msgstr ""
 
-#: geonode/base/models.py:881
+#: geonode/base/models.py:881 geonode/metadata/schemas/zalf.json
 msgid ""
 "Name of the hierarchy levels for which the metadata is provided. (e.g. "
 "SIGNAL)"
 msgstr ""
+"Name der Hierarchieebenen, für die die Metadaten bereitgestellt werden. "
+"(z. B. SIGNAL)"
 
 #: geonode/base/models.py:883
 msgid ""
@@ -8921,9 +8923,6 @@ msgstr "Zugriff verweigert"
 #~ msgid "Delete from Favorites"
 #~ msgstr "Aus Favoriten entfernen"
 
-#~ msgid "Favorites"
-#~ msgstr "Favoriten"
-
 #~ msgid "Favorites for"
 #~ msgstr "Favoriten für"
 
@@ -11090,3 +11089,8 @@ msgstr "Zurück zur Startseite"
 #: geonode/zalf/views.py
 msgid "Back to trainings"
 msgstr "Zurück zu den Schulungsmaterialien"
+
+# ZALF metadata editor (zalf-rdm/geonode#892)
+#: geonode/metadata/schemas/zalf.json
+msgid "Related Projects"
+msgstr "Zugehörige Projekte"

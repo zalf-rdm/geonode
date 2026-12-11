@@ -200,6 +200,22 @@
       "required": ["related_identifier", "related_identifier_type", "relation_type"]
     }
   },
+  "related_projects": {
+    "type": "array",
+    "title": "Related Projects",
+    "description": "Name of the hierarchy levels for which the metadata is provided. (e.g. SIGNAL)",
+    "geonode:handler": "zalf",
+    "default": [],
+    "items": {
+      "type": "object",
+      "title": "Related Project",
+      "properties": {
+        "id": { "type": "string", "title": "ID" },
+        "label": { "type": "string", "title": "Name" }
+      },
+      "required": ["id"]
+    }
+  },
   "date": {
     "type": "string",
     "format": "date-time",

@@ -34,6 +34,7 @@ from django.db.models import Q
 from geonode.base.api.permissions import UserHasPerms
 from geonode.base.models import (
     ResourceBase,
+    RelatedProject,
     RestrictionCodeType,
     ThesaurusKeyword,
     ThesaurusKeywordLabel,
@@ -252,6 +253,16 @@ def restriction_code_types_autocomplete(request: WSGIRequest):
         qs = qs.filter(identifier__icontains=q)
 
     ret = [{"id": record.identifier, "label": record.identifier} for record in qs.all()]
+    return JsonResponse({"results": ret})
+
+
+def related_projects_autocomplete(request: WSGIRequest):
+    qs = RelatedProject.objects.order_by("display_name", "pk")
+
+    if q := request.GET.get("q", None):
+        qs = qs.filter(Q(display_name__icontains=q) | Q(label__icontains=q))
+
+    ret = [{"id": str(record.pk), "label": record.display_name} for record in qs.all()]
     return JsonResponse({"results": ret})
 
 
