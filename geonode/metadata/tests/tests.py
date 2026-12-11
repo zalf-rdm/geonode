@@ -50,6 +50,7 @@ from geonode.base.models import (
     License,
     Region,
     HierarchicalKeyword,
+    RelatedProject,
     ThesaurusKeyword,
     ThesaurusKeywordLabel,
     Thesaurus,
@@ -391,6 +392,59 @@ class MetadataApiTests(APITestCase):
 
         self.url = reverse("metadata_autocomplete_licenses")
         response = self.client.get(self.url, {"q": "A missing category"})
+
+        self.assertEqual(response.status_code, 200)
+        results = response.json()["results"]
+        self.assertEqual(len(results), 0)
+
+    # Tests for Related Projects autocomplete (zalf-rdm/geonode#892)
+    def _create_related_projects(self):
+        self.project1 = RelatedProject.objects.create(label="SIGNAL", display_name="Signal Project")
+        self.project2 = RelatedProject.objects.create(label="LTE", display_name="Long Term Experiment")
+
+    def test_related_projects_autocomplete_no_query(self):
+        """
+        Test the response when no query parameter is provided
+        """
+        self._create_related_projects()
+
+        self.url = reverse("metadata_autocomplete_relatedprojects")
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, 200)
+        results = response.json()["results"]
+        self.assertEqual(len(results), 2)
+        self.assertIn({"id": str(self.project1.pk), "label": "Signal Project"}, results)
+        self.assertIn({"id": str(self.project2.pk), "label": "Long Term Experiment"}, results)
+
+    def test_related_projects_autocomplete_with_query_one_match(self):
+        """
+        Test partial matches for the query parameter (display_name and label)
+        """
+        self._create_related_projects()
+
+        self.url = reverse("metadata_autocomplete_relatedprojects")
+        response = self.client.get(self.url, {"q": "long term"})
+
+        self.assertEqual(response.status_code, 200)
+        results = response.json()["results"]
+        self.assertEqual(len(results), 1)
+        self.assertIn({"id": str(self.project2.pk), "label": "Long Term Experiment"}, results)
+
+        # the label is searchable too
+        response = self.client.get(self.url, {"q": "SIGNAL"})
+        results = response.json()["results"]
+        self.assertEqual(len(results), 1)
+        self.assertIn({"id": str(self.project1.pk), "label": "Signal Project"}, results)
+
+    def test_related_projects_autocomplete_with_query_no_match(self):
+        """
+        Test when no results match the query parameter
+        """
+        self._create_related_projects()
+
+        self.url = reverse("metadata_autocomplete_relatedprojects")
+        response = self.client.get(self.url, {"q": "A missing project"})
 
         self.assertEqual(response.status_code, 200)
         results = response.json()["results"]

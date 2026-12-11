@@ -26,6 +26,7 @@ from geonode.base.models import (
     Organization,
     RelatedIdentifier,
     RelatedIdentifierType,
+    RelatedProject,
     RelationType,
     ResourceTypeGeneral,
     RestrictionCodeType,
@@ -129,6 +130,8 @@ class ZalfHandler(MetadataHandler):
                 subschema["oneOf"] = [{"const": v, "title": _(v)} for v in CONFORMITY_CHOICES]
             elif property_name in M2M_RESTRICTION_FIELDS:
                 subschema["ui:options"] = {"geonode-ui:autocomplete": reverse("metadata_autocomplete_restrictioncodes")}
+            elif property_name == "related_projects":
+                subschema["ui:options"] = {"geonode-ui:autocomplete": reverse("metadata_autocomplete_relatedprojects")}
             elif property_name == "metadata_license":
                 # same license list as the "license" field (zalf-rdm/geonode#810)
                 LicenseSubHandler.update_subschema(subschema, lang)
@@ -241,6 +244,12 @@ class ZalfHandler(MetadataHandler):
 
         if field_name == "research_domains":
             return list(resource.research_domains.values("name", "description", "order_id"))
+
+        if field_name == "related_projects":
+            return [
+                {"id": str(project.pk), "label": project.display_name}
+                for project in resource.related_projects.all().order_by("display_name", "pk")
+            ]
 
         # Scalar: return value directly (dates as ISO strings)
         value = getattr(resource, field_name, None)
@@ -401,6 +410,24 @@ class ZalfHandler(MetadataHandler):
                     )
             if not errors.get(field_name):
                 resource.research_domains.set(research_domains)
+            return
+
+        if field_name == "related_projects":
+            data = json_instance.get(field_name) or []
+            # de-duplicate while keeping the order of the payload
+            ids = list(dict.fromkeys(str(item["id"]) for item in data if isinstance(item, dict) and "id" in item))
+            projects = list(RelatedProject.objects.filter(pk__in=ids))
+            found_ids = {str(project.pk) for project in projects}
+            missing = [pk for pk in ids if pk not in found_ids]
+            if missing:
+                self._set_error(
+                    errors,
+                    [field_name],
+                    _("Related project(s) not found: %(ids)s.") % {"ids": ", ".join(missing)},
+                )
+            else:
+                # M2M: set() directly, never through context["base"] (QuerySet.update())
+                resource.related_projects.set(projects)
             return
 
         # Scalar field — safe to setattr and add to context["base"]

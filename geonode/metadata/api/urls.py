@@ -74,5 +74,10 @@ urlpatterns = router.urls + [
         restriction_code_types_autocomplete,
         name="metadata_autocomplete_restrictioncodes",
     ),
+    path(
+        r"metadata/autocomplete/relatedprojects",
+        views.related_projects_autocomplete,
+        name="metadata_autocomplete_relatedprojects",
+    ),
     # path(r"metadata/autocomplete/users", login_required(ProfileAutocomplete.as_view()), name="metadata_autocomplete_users"),
 ]
