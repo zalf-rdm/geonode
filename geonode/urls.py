@@ -25,7 +25,7 @@ from django.conf import settings
 from django.contrib.staticfiles.urls import staticfiles_urlpatterns
 from django.conf.urls.static import static
 from geonode.sitemap import DatasetSitemap, MapSitemap
-from django.views.generic import TemplateView
+from django.views.generic import RedirectView, TemplateView
 from django.contrib import admin
 from django.conf.urls.i18n import i18n_patterns
 from django.views.i18n import JavaScriptCatalog
@@ -42,7 +42,7 @@ from geonode.api.views import verify_token, user_info, roles, users, admin_role
 from geonode import geoserver
 from geonode.utils import check_ogc_backend
 from geonode.base import register_url_event
-from geonode.zalf.views import imprint as zalf_imprint
+from geonode.zalf.views import imprint as zalf_imprint, llms_txt, robots_txt
 from .people.views import CustomSignupView, CustomLoginView
 from oauth2_provider.urls import app_name as oauth2_app_name, base_urlpatterns, oidc_urlpatterns
 
@@ -91,7 +91,10 @@ urlpatterns = [
     re_path(r"^privacy_cookies/$", TemplateView.as_view(template_name="privacy-cookies.html"), name="privacy-cookies"),
     # Meta
     re_path(r"^sitemap\.xml$", sitemap, {"sitemaps": sitemaps}, name="sitemap"),
-    re_path(r"^robots\.txt$", TemplateView.as_view(template_name="robots.txt"), name="robots"),
+    re_path(r"^robots\.txt$", robots_txt, name="robots"),
+    re_path(r"^llms\.txt$", llms_txt, name="llms"),
+    # The issue and some tools spell it llm.txt; keep that spelling working.
+    re_path(r"^llm\.txt$", RedirectView.as_view(pattern_name="llms", permanent=True)),
     re_path(r"(.*version\.txt)$", version.version, name="version"),
 ]
 

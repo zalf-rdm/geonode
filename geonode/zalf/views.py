@@ -1,6 +1,7 @@
 from django.conf import settings
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.loader import render_to_string
 from django.utils import translation
 from django.utils.translation import gettext as _
 
@@ -128,3 +129,42 @@ def cms_index(request):
 
         return redirect_to_login(request.get_full_path())
     return render(request, "zalf/cms.html")
+
+
+def robots_txt(request):
+    """
+    Serve /robots.txt as text/plain (#752).
+
+    Replaces the upstream TemplateView, which rendered the same template as
+    text/html and had no deployment switch. `ZALF_ROBOTS_ALLOW_INDEXING` is read
+    per request, so `override_settings` works in tests and a deployment can keep
+    a staging instance out of search engines without a code change. The policy
+    behind the template is documented in zalf_docs/robots_and_llms_txt.md.
+    """
+    content = render_to_string(
+        "robots.txt",
+        {
+            "site_url": settings.SITEURL.rstrip("/"),
+            "allow_indexing": settings.ZALF_ROBOTS_ALLOW_INDEXING,
+        },
+    )
+    return HttpResponse(content, content_type="text/plain; charset=utf-8")
+
+
+def llms_txt(request):
+    """
+    Serve /llms.txt, the site summary for AI agents (#752).
+
+    The format follows https://llmstxt.org/: a title, a one-line summary, then
+    links to the catalogue, sitemap, data policy and API. Rendered from a
+    template with absolute URLs from SITEURL, so a deployment serves its own
+    hostnames without editing the file.
+    """
+    content = render_to_string(
+        "llms.txt",
+        {
+            "site_url": settings.SITEURL.rstrip("/"),
+            "contact_email": settings.THEME_ACCOUNT_CONTACT_EMAIL,
+        },
+    )
+    return HttpResponse(content, content_type="text/plain; charset=utf-8")
