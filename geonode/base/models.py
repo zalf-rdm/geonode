@@ -108,6 +108,16 @@ _SUB_RE = re.compile(r"<sub\b[^>]*>(.*?)</sub\s*>", re.IGNORECASE | re.DOTALL)
 _SUP_RE = re.compile(r"<sup\b[^>]*>(.*?)</sup\s*>", re.IGNORECASE | re.DOTALL)
 # Block boundaries separate words; without this, "</p><p>" glues two words.
 _BLOCK_BREAK_RE = re.compile(r"<\s*br\s*/?\s*>|</\s*(?:p|div|li|tr|h[1-6])\s*>", re.IGNORECASE)
+_HTML_TAG_RE = re.compile("<.*?>")
+
+
+def _inline_unicode(match, translation):
+    """Plain-text form of a <sub>/<sup> body, with its own markup removed."""
+    content = html.unescape(_HTML_TAG_RE.sub("", match.group(1))).translate(translation)
+    # The generic tag strip below runs before the final unescape, so literal
+    # angle brackets that came from entities (&lt;x&gt;) must stay escaped
+    # until then or they would be dropped as tags.
+    return content.replace("<", "&lt;").replace(">", "&gt;")
 
 
 class ContactRole(models.Model):
@@ -1373,17 +1383,16 @@ class ResourceBase(PolymorphicModel, PermissionLevelMixin, ItemBase):
             # The content is unescaped first so `&#48;` becomes "0" and is then
             # translated like a literal one.
             _attribute_str = _SUB_RE.sub(
-                lambda match: html.unescape(match.group(1)).translate(_SUBSCRIPT_TRANSLATION),
+                lambda match: _inline_unicode(match, _SUBSCRIPT_TRANSLATION),
                 attribute_str,
             )
             _attribute_str = _SUP_RE.sub(
-                lambda match: html.unescape(match.group(1)).translate(_SUPERSCRIPT_TRANSLATION),
+                lambda match: _inline_unicode(match, _SUPERSCRIPT_TRANSLATION),
                 _attribute_str,
             )
             _attribute_str = _BLOCK_BREAK_RE.sub(" ", _attribute_str)
-            pattern = re.compile("<.*?>")
             _attribute_str = html.unescape(
-                re.sub(pattern, "", _attribute_str).replace("\n", " ").replace("\r", "").strip()
+                _HTML_TAG_RE.sub("", _attribute_str).replace("\n", " ").replace("\r", "").strip()
             )
         except Exception:
             if attribute_str:

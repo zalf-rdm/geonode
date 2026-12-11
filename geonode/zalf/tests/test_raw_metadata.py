@@ -42,6 +42,14 @@ class TestRawMetadataText(SimpleTestCase):
     def test_inline_tags_are_still_stripped(self):
         self.assertEqual(self.raw("<p>Test <b>HTML</b> abstract</p>"), "Test HTML abstract")
 
+    def test_markup_inside_subscript_is_removed_before_translation(self):
+        self.assertEqual(self.raw("CO<sub><b>2</b></sub>"), "CO₂")
+
+    def test_escaped_angle_brackets_inside_subscript_survive(self):
+        # Regression from review: unescaping first would turn &lt;x&gt; into a
+        # tag that the generic strip then drops.
+        self.assertEqual(self.raw("a<sub>&lt;x&gt;</sub>"), "a<ₓ>")
+
     def test_block_boundaries_do_not_glue_words(self):
         self.assertEqual(self.raw("<p>one</p><p>two<br>three</p>"), "one two three")
 
