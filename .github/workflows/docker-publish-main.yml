@@ -1,0 +1,92 @@
+name: Docker Build and Push (main)
+
+# Development image: one build for every commit that lands on `main`.
+#
+# The image repository is a repository variable rather than a literal, so an
+# instance can publish into its own namespace without editing this file:
+#
+#   MAIN_IMAGE_NAME   e.g. "zalf/geonode"  (name only, no tag)
+#
+# Tags produced:
+#   main              floating development tag, re-pointed by every build
+#   main-<run>        immutable, one per build -- pin a deployment to this
+#   sha-<short sha>   commit traceability
+#
+# The cache-bust arguments are unique per run, so a published image always
+# re-resolves apt and PyPI instead of restoring those layers from the cache.
+#
+# Nothing here deploys. Rolling an image out is a separate, manual step.
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+# A newer commit supersedes an in-flight main build; the queued run would
+# produce an older image under a newer tag otherwise.
+concurrency:
+  group: docker-publish-main
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-push:
+    name: Build and push the main image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    env:
+      IMAGE_NAME: ${{ vars.MAIN_IMAGE_NAME }}
+
+    steps:
+      # Fail here rather than at `docker login`/`buildx` with an empty image
+      # reference, which produces an error that does not name the missing
+      # repository variable.
+      - name: Resolve configuration
+        run: |
+          set -euo pipefail
+          if [ -z "${IMAGE_NAME}" ]; then
+            echo "::error::Repository variable MAIN_IMAGE_NAME is not set (Settings -> Secrets and variables -> Actions -> Variables)."
+            exit 1
+          fi
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log into Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=main
+            type=raw,value=main-${{ github.run_number }}
+            type=sha,format=short
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APT_CACHE_BUST=${{ github.run_id }}
+            PYTHON_DEPENDENCY_CACHE_BUST=${{ github.run_id }}
+          # Scoped separately from the production workflow, so the two branches
+          # do not evict each other's layers from the shared GHA cache.
+          cache-from: type=gha,scope=main
+          cache-to: type=gha,mode=max,scope=main
