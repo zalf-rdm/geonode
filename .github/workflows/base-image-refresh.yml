@@ -8,9 +8,12 @@ name: Base Image Refresh
 # this job is not permission but a *trigger* -- a week in which no file changes produces no build,
 # so an Ubuntu update published on Tuesday reaches no image until something else happens to ship.
 #
-# Every Saturday this job records what the tag resolves to and opens a pull request for the rebuild.
-# The suites run on that branch, so Monday's review is of a tested change; merging it publishes a
-# new image, and rolling that image out stays a manual decision.
+# Every Saturday this job records what the tag resolves to and opens a pull request *against the
+# production branch* for the rebuild -- the only branch that gets weekly refresh PRs. The branch is
+# cut from production rather than from main, so the pull request carries the lock-file change
+# alone and never drags unreleased main commits into production. The suites run on that branch, so
+# Monday's review is of a tested change; merging it is a commit on production, which triggers
+# `docker-publish-production.yml`, and rolling the resulting image out stays a manual decision.
 #
 # A failed run is reported as an issue: the only other sign would be a red run nobody is watching
 # on a Saturday, and a silent week looks exactly like a week with no pull request.
@@ -19,6 +22,9 @@ name: Base Image Refresh
 # re-resolves apt and PyPI (see APT_CACHE_BUST in the Dockerfile), so there is always something to
 # ship, and a review item that arrives on a predictable day is the point. security/base-image.lock
 # records the run that wrote it, which is what guarantees the commit has a diff on a quiet week.
+#
+# `main` deliberately gets no weekly refresh: its image is rebuilt by docker-publish-main.yml
+# whenever code lands, and development images are not what an OS patch window exists for.
 
 on:
   schedule:
@@ -38,13 +44,39 @@ permissions:
 
 jobs:
   refresh:
-    name: Open the weekly rebuild PR
+    name: Open the weekly production rebuild PR
     runs-on: ubuntu-24.04
     timeout-minutes: 45
 
+    env:
+      PRODUCTION_BRANCH: ${{ vars.PRODUCTION_BRANCH }}
+
     steps:
+      # A scheduled run has no author to notice a bad configuration, so the
+      # variable and the branch are checked before checkout (which would
+      # otherwise fail with an unrelated-looking ref error).
+      - name: Resolve configuration
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PRODUCTION_BRANCH}" ]; then
+            echo "::error::Repository variable PRODUCTION_BRANCH is not set (Settings -> Secrets and variables -> Actions -> Variables)."
+            exit 1
+          fi
+          if ! gh api "repos/${GITHUB_REPOSITORY}/branches/${PRODUCTION_BRANCH}" >/dev/null 2>&1; then
+            echo "::error::Production branch '${PRODUCTION_BRANCH}' does not exist in ${GITHUB_REPOSITORY}."
+            exit 1
+          fi
+
+      # Cut from the production branch, not from the default branch: the pull
+      # request must contain the lock-file change alone, never unreleased main
+      # commits. fetch-depth: 0 gives the pushed branch a complete history.
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: ${{ vars.PRODUCTION_BRANCH }}
+          fetch-depth: 0
 
       - name: Record the base image state
         id: probe
@@ -112,7 +144,9 @@ jobs:
               "last_refresh_run": run_id,
           }
           lines, seen = [], set()
-          for line in path.read_text().splitlines():
+          # The file normally exists on the production branch; creating it here
+          # keeps the first refresh after the production branch is cut working.
+          for line in path.read_text().splitlines() if path.exists() else []:
               key = line.split(":", 1)[0]
               if key in fields:
                   line = f"{key}: {fields[key]}"
@@ -128,25 +162,28 @@ jobs:
           git checkout -b "$branch"
           git add security/base-image.lock
           git commit -m "Refresh the base image ($today)" \
-            -m "Weekly rebuild: $PENDING Ubuntu package update(s) pending in the current base."
+            -m "Weekly production rebuild: $PENDING Ubuntu package update(s) pending in the current base."
           git push --force origin "$branch"
 
           body=$(cat <<EOF
-          Automated weekly rebuild.
+          Automated weekly production rebuild.
 
           | | |
           | --- | --- |
+          | Base branch | \`$PRODUCTION_BRANCH\` |
           | Base image | \`$BASE_REF\` |
           | Resolved to | \`$LIVE\` |
           | Pending apt updates | $PENDING |
 
           The base image is not digest-pinned, so this pull request changes no build input: it exists
-          to be *merged*, because merging is what triggers the rebuild that re-resolves the tag and
-          applies the $PENDING pending Ubuntu update(s). Nothing here restricts which OS packages are
-          installed -- \`apt-get upgrade\` takes everything available.
+          to be *merged*, because merging is what triggers the production build that re-resolves the
+          tag and applies the $PENDING pending Ubuntu update(s). Nothing here restricts which OS
+          packages are installed -- \`apt-get upgrade\` takes everything available.
 
-          Merging this publishes a new \`zalf/geonode\` image, which re-resolves apt and PyPI during
-          the build. **Rolling that image out is a separate, manual step** -- nothing deploys on merge.
+          This pull request targets **\`$PRODUCTION_BRANCH\`**, not main, and its branch is cut from
+          that branch: merging it is a commit on production, which makes \`docker-publish-production.yml\`
+          publish a new production image with fresh OS and Python packages. **Rolling that image out is
+          a separate, manual step** -- nothing deploys on merge.
 
           The suites were dispatched on this branch rather than triggered by the pull request itself:
           GitHub does not start workflows for pull requests opened with \`GITHUB_TOKEN\`. See the runs
@@ -156,7 +193,7 @@ jobs:
           )
 
           if [ -z "$(gh pr list --head "$branch" --json number --jq '.[].number')" ]; then
-            gh pr create --base main --head "$branch" \
+            gh pr create --base "$PRODUCTION_BRANCH" --head "$branch" \
               --title "Refresh the base image ($today)" --body "$body"
           else
             gh pr edit "$branch" --body "$body"
@@ -180,16 +217,17 @@ jobs:
           title="Base image refresh failed"
           run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
           body=$(cat <<EOF
-          The weekly base image refresh failed before it could open a rebuild pull request, so no
-          rebuild is waiting for review this week.
+          The weekly base image refresh failed before it could open a production rebuild pull request,
+          so no rebuild is waiting for review this week.
 
           Run: $run_url
           Triggered by: \`${GITHUB_EVENT_NAME}\`
+          Production branch: \`${PRODUCTION_BRANCH:-<not configured>}\`
 
-          The usual causes are a registry that could not be reached while resolving the base digest,
-          or the resolved base failing to start for the \`apt-get -s upgrade\` probe. Re-run the
-          workflow once the cause is cleared; nothing is left half-applied, since the branch is only
-          pushed after both steps succeed.
+          The usual causes are the repository variable \`PRODUCTION_BRANCH\` not being set, a registry
+          that could not be reached while resolving the base digest, or the resolved base failing to
+          start for the \`apt-get -s upgrade\` probe. Re-run the workflow once the cause is cleared;
+          nothing is left half-applied, since the branch is only pushed after the probe succeeds.
           EOF
           )
 
