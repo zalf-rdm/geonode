@@ -108,7 +108,7 @@ dependencies = [
     # upper bound excludes the production .post releases in the same project;
     # pip allows the pre-release because the lower bound is a dev version.
     # Bump the bounds when the client's VERSION moves to the next line.
-    "zalf-django-geonode-mapstore-client>=5.0.3.dev0,<5.0.3a0",
+    "zalf-django-geonode-mapstore-client==5.0.3.post14",
     "django-avatar==8.0.1",
     "geonode-oauth-toolkit==2.2.2.2",
     "geonode-announcements==2.0.2.2",
