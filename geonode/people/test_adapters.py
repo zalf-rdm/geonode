@@ -2,7 +2,7 @@
 
 from unittest import TestCase
 
-from django.test import override_settings
+from django.test import RequestFactory, override_settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group
 
@@ -406,6 +406,18 @@ class GenericOpenIDConnectAdapterTestCase(GeoNodeBaseTestSupport):
         self.mock_sociallogin = mock.MagicMock()
         self.mock_sociallogin.account.provider = "openid_connect"
         self.mock_sociallogin.user = self.user
+
+    @mock.patch.object(adapters.GenericOpenIDConnectAdapter, "get_app")
+    def test_get_provider_accepts_client_id(self, mock_get_app):
+        """allauth 65 passes client_id when deserializing a pending social login."""
+        mock_get_app.return_value = mock.MagicMock(provider="openid_connect")
+        request = RequestFactory().get("/")
+        adapter = adapters.GenericOpenIDConnectAdapter(request)
+
+        provider = adapter.get_provider(request, provider="openid_connect", client_id="test-client")
+
+        mock_get_app.assert_called_once_with(request, provider="openid_connect", client_id="test-client")
+        self.assertIsNotNone(provider)
 
     @mock.patch("geonode.people.adapters.get_data_extractor")
     @override_settings(SOCIALACCOUNT_SYNC_USER_GROUPS_ON_LOGIN="SAFE_SYNC")
