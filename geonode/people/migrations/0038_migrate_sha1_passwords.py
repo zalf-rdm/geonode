@@ -5,7 +5,10 @@ from geonode.people.hashers import PBKDF2SHA1WrappedSHA1PasswordHasher
 
 def forwards_func(apps, schema_editor):
     User = apps.get_model("people", "Profile")
-    users = User.objects.filter(password__startswith="sha1$").iterator()
+    # Only load the columns we need. The historical Profile state still has the
+    # old `organization` CharField, which does not exist on databases created
+    # with the ZALF 4.4.3 branch (it is `organization_id` there).
+    users = User.objects.filter(password__startswith="sha1$").only("id", "password").iterator()
     hasher = PBKDF2SHA1WrappedSHA1PasswordHasher()
     for user in users:
         algorithm, salt, sha1_hash = user.password.split("$", 2)
