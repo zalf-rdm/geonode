@@ -3,6 +3,8 @@
 from django.db import migrations, models
 import django.db.models.deletion
 
+from geonode.people.migrations._operations import ConditionalOperation
+
 
 def forwards_populate_organization(apps, schema_editor):
     Profile = apps.get_model("people", "Profile")
@@ -50,28 +52,54 @@ class Migration(migrations.Migration):
         ("people", "0039_profile_department_alter_profile_first_name"),
     ]
 
+    # Databases created with the ZALF 4.4.3 branch already converted
+    # `organization` to a foreign key (migration
+    # 0033_profile_organization_to_foreign_key), so `organization_id` exists
+    # and `organization`/`organization_text` do not.  Skip the individual DDL
+    # and data steps on those databases, while fresh databases still get the
+    # full conversion.
     operations = [
-        migrations.RenameField(
-            model_name="profile",
-            old_name="organization",
-            new_name="organization_text",
-        ),
-        migrations.AddField(
-            model_name="profile",
-            name="organization",
-            field=models.ForeignKey(
-                blank=True,
-                help_text="name of the responsible organization",
-                null=True,
-                on_delete=django.db.models.deletion.SET_NULL,
-                related_name="profiles",
-                to="base.organization",
-                verbose_name="Organization Name",
+        ConditionalOperation(
+            migrations.RenameField(
+                model_name="profile",
+                old_name="organization",
+                new_name="organization_text",
             ),
+            forward_check=("people_profile", "organization_id", False),
+            backward_check=("people_profile", "organization_text", True),
         ),
-        migrations.RunPython(forwards_populate_organization, backwards_populate_organization, elidable=True),
-        migrations.RemoveField(
-            model_name="profile",
-            name="organization_text",
+        ConditionalOperation(
+            migrations.AddField(
+                model_name="profile",
+                name="organization",
+                field=models.ForeignKey(
+                    blank=True,
+                    help_text="name of the responsible organization",
+                    null=True,
+                    on_delete=django.db.models.deletion.SET_NULL,
+                    related_name="profiles",
+                    to="base.organization",
+                    verbose_name="Organization Name",
+                ),
+            ),
+            forward_check=("people_profile", "organization_id", False),
+            backward_check=("people_profile", "organization_id", True),
+        ),
+        ConditionalOperation(
+            migrations.RunPython(
+                forwards_populate_organization,
+                backwards_populate_organization,
+                elidable=True,
+            ),
+            forward_check=("people_profile", "organization_text", True),
+            backward_check=("people_profile", "organization_id", True),
+        ),
+        ConditionalOperation(
+            migrations.RemoveField(
+                model_name="profile",
+                name="organization_text",
+            ),
+            forward_check=("people_profile", "organization_text", True),
+            backward_check=("people_profile", "organization_text", False),
         ),
     ]
