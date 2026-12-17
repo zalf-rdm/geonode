@@ -2,6 +2,8 @@
 
 from django.db import migrations, models
 
+from geonode.people.migrations._operations import ConditionalOperation
+
 
 class Migration(migrations.Migration):
 
@@ -10,16 +12,23 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.AddField(
-            model_name="profile",
-            name="department",
-            field=models.CharField(
-                blank=True,
-                help_text="Department name or structural unit name of the responsible organization or individual",
-                max_length=512,
-                null=True,
-                verbose_name="Department Name (Structural Unit)",
+        # The `department` column already exists on databases created with the
+        # ZALF 4.4.3 branch (migration
+        # 0032_profile_department_alter_profile_first_name).
+        ConditionalOperation(
+            migrations.AddField(
+                model_name="profile",
+                name="department",
+                field=models.CharField(
+                    blank=True,
+                    help_text="Department name or structural unit name of the responsible organization or individual",
+                    max_length=512,
+                    null=True,
+                    verbose_name="Department Name (Structural Unit)",
+                ),
             ),
+            forward_check=("people_profile", "department", False),
+            backward_check=("people_profile", "department", True),
         ),
         migrations.AlterField(
             model_name="profile",
