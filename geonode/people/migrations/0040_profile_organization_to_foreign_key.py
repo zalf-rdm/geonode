@@ -93,6 +93,7 @@ class Migration(migrations.Migration):
             ),
             forward_check=("people_profile", "organization_text", True),
             backward_check=("people_profile", "organization_id", True),
+            model_name="profile",
         ),
         ConditionalOperation(
             migrations.RemoveField(
