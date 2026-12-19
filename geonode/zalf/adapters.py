@@ -16,6 +16,20 @@ from .models import ProfileAccountState, account_kind
 
 ORCID_PATTERN = re.compile(r"^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$")
 
+# OIDC claim names for the profile name fields. ``OrcidExtractor`` reads
+# ``given_name``/``family_name``; the extra keys cover other Keycloak mappers.
+CLAIM_NAME_KEYS = {
+    "first_name": ("given_name", "first_name", "firstName"),
+    "last_name": ("family_name", "last_name", "lastName"),
+}
+
+
+def _clean_str(value):
+    """Return ``value`` as a non-empty stripped string, else an empty string."""
+    if isinstance(value, str) and value.strip():
+        return value.strip()
+    return ""
+
 
 class CentralKeycloakSocialAdapter(SilentProbeMixin, GenericOpenIDConnectAdapter):
     """Route unknown or attribution-only identities to the account-claim page."""
@@ -23,8 +37,8 @@ class CentralKeycloakSocialAdapter(SilentProbeMixin, GenericOpenIDConnectAdapter
     def _verified_email(self, sociallogin):
         for address in sociallogin.email_addresses or []:
             if address.verified:
-                return address.email
-        return sociallogin.user.email or ""
+                return _clean_str(address.email)
+        return _clean_str(sociallogin.user.email)
 
     def _orcid(self, sociallogin):
         extra_data = sociallogin.account.extra_data or {}
@@ -47,19 +61,26 @@ class CentralKeycloakSocialAdapter(SilentProbeMixin, GenericOpenIDConnectAdapter
             extractor = get_data_extractor(sociallogin.account.provider)
             value = getattr(extractor, f"extract_{field}")(extra_data)
             if value:
-                return value
+                return _clean_str(value)
         except (AttributeError, NotImplementedError):
             pass
-        return getattr(sociallogin.user, field, "") or ""
+        # Do not depend on SOCIALACCOUNT_PROFILE_EXTRACTORS being configured:
+        # the standard OIDC claims are enough for the claim page.
+        for key in CLAIM_NAME_KEYS.get(field, (field,)):
+            value = _clean_str(extra_data.get(key))
+            if value:
+                return value
+        return _clean_str(getattr(sociallogin.user, field, ""))
 
     def _claim_data(self, sociallogin, reason):
+        full_name = _clean_str(sociallogin.user.get_full_name()) or _clean_str(sociallogin.user.username)
         return {
             "reason": reason,
             "provider": sociallogin.account.provider,
             "subject": sociallogin.account.uid,
             "email": self._verified_email(sociallogin),
             "orcid": self._orcid(sociallogin),
-            "full_name": sociallogin.user.get_full_name() or sociallogin.user.username,
+            "full_name": full_name,
             "first_name": self._extract(sociallogin, "first_name"),
             "last_name": self._extract(sociallogin, "last_name"),
         }

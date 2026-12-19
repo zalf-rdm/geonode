@@ -65,11 +65,7 @@ def link_claim(claim, admin_user):
         if Profile.objects.filter(username=orcid).exclude(pk=profile.pk).exists():
             raise ClaimError(f"The username {orcid} is already used by another profile.")
 
-        if (
-            SocialAccount.objects.filter(provider=claim.provider, uid=claim.subject)
-            .exclude(user=profile)
-            .exists()
-        ):
+        if SocialAccount.objects.filter(provider=claim.provider, uid=claim.subject).exclude(user=profile).exists():
             raise ClaimError("This Keycloak subject is already linked to another profile.")
 
         if SocialAccount.objects.filter(provider=claim.provider, user=profile).exists():

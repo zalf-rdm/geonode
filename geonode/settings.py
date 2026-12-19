@@ -2381,9 +2381,7 @@ if SOCIALACCOUNT_SIGNUP_POLICY not in ("open", "email_conflict", "closed"):
 #
 #   ZALF: address shown on the account-claim page and used for admin notifications.
 #
-SOCIALACCOUNT_CLAIM_CONTACT_EMAIL = (
-    os.environ.get("SOCIALACCOUNT_CLAIM_CONTACT_EMAIL") or THEME_ACCOUNT_CONTACT_EMAIL
-)
+SOCIALACCOUNT_CLAIM_CONTACT_EMAIL = os.environ.get("SOCIALACCOUNT_CLAIM_CONTACT_EMAIL") or THEME_ACCOUNT_CONTACT_EMAIL
 #
 #   Used internally to reference the configuration of allauth
 #
