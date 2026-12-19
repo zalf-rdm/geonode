@@ -32,11 +32,14 @@ change. The workflow validates that the value is a legal Docker tag prefix befor
 - Repository: `MAIN_IMAGE_NAME`, currently **`zalf/geonode-dev`**. Main and production
   publish to separate repositories, so the production `latest` tag and release tags never
   contain unreleased main code, and a dev deployment needs no tag filter to avoid them.
-- Tags: `main` (floating), `main-<run-number>` (immutable), `sha-<short>`.
-- Serialised per branch: a newer commit cancels an in-flight build, so the moving `main` tag
-  never lands on an older commit than one already running.
+- Tags: `<version>-dev` (floating), `<version>-dev.<run-number>` (immutable), `sha-<short>`.
+  `<version>` is the GeoNode version from `geonode/__init__.py` (`__version_str__`, currently
+  `5.0.3`), the same literal `pyproject.toml` uses for its dynamic project version. The
+  workflow parses it instead of importing GeoNode, so the build image needs no extra tooling.
+- Serialised per branch: a newer commit cancels an in-flight build, so the moving
+  `<version>-dev` tag never lands on an older commit than one already running.
 - Cache is scoped `main`, so main and production builds do not evict each other's layers.
-- The fizz image updater follows `zalf/geonode-dev` (immutable `main-<run>` tags,
+- The fizz image updater follows `zalf/geonode-dev` (immutable `<version>-dev.<run>` tags,
   `newest-build`). Draven deployments keep using `zalf/geonode`.
 
 ## `docker-publish-production.yml` — production images
@@ -72,7 +75,8 @@ Ubuntu updates, and opens a pull request **against the production branch**:
 
 ## Release flow
 
-1. Development lands on `main`; `docker-publish-main.yml` publishes a `main-*` image per commit.
+1. Development lands on `main`; `docker-publish-main.yml` publishes a
+   `<version>-dev.<run>` image per commit.
 2. When a release is ready, merge `main` into the production branch (variable
    `PRODUCTION_BRANCH`). The merge is a commit on that branch, so a
    `v5.0.3-zalf001.<run>` image and `latest` are published.
