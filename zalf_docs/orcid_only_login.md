@@ -25,7 +25,18 @@ When enabled:
 - **API BasicAuthentication** — scripts, geonodectl and harvesters can keep authenticating with username/password against `/api/v2/...`. OAuth2 tokens and session auth work as before.
 - Existing user accounts and their passwords are not modified — they just can't use the web login form anymore.
 
-New users registering via ORCID get an account automatically: `OrcidExtractor` fills the profile (name, affiliation) and stores the authenticated ORCID iD in `Profile.orcid_identifier` (read from the `orcid` claim, falling back to `preferred_username`, only accepting values matching the ORCID pattern). The iD is displayed with the official ORCID icon and a hyperlinked ORCID record URL on the profile page and in the navbar user menu. The link target is configurable via `SOCIALACCOUNT_ORCID_BASE_URL` (default `https://orcid.org`; set to `https://sandbox.orcid.org` for sandbox deployments).
+New users registering via ORCID get an account automatically when
+`SOCIALACCOUNT_SIGNUP_POLICY="open"` (the default). With `closed` or
+`email_conflict`, new identities go to the account-claim page instead; an
+administrator links them to an existing profile. See
+[`account_claims.md`](account_claims.md). `OrcidExtractor` fills the profile
+(name, affiliation) and stores the authenticated ORCID iD in
+`Profile.orcid_identifier` (read from the `orcid` claim, falling back to
+`preferred_username`, only accepting values matching the ORCID pattern). The iD
+is displayed with the official ORCID icon and a hyperlinked ORCID record URL on
+the profile page and in the navbar user menu. The link target is configurable
+via `SOCIALACCOUNT_ORCID_BASE_URL` (default `https://orcid.org`; set to
+`https://sandbox.orcid.org` for sandbox deployments).
 
 ## Configuration
 
