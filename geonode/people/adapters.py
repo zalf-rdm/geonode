@@ -27,7 +27,6 @@ django-allauth.
 import logging
 import re
 import jwt
-from repository_sso.adapters import SilentProbeMixin
 import requests
 
 from urllib.parse import urlencode
@@ -473,5 +472,5 @@ class GenericOpenIDConnectAdapter(OAuth2Adapter, SocialAccountAdapter):
             _update_user_groups_from_social(sociallogin, user)
 
 
-class CentralKeycloakSocialAdapter(SilentProbeMixin, GenericOpenIDConnectAdapter):
-    """Preserve GeoNode profile/group mapping with central authentication."""
+# ZALF: the central Keycloak / account-claim social adapter lives in
+# geonode.zalf.adapters and is selected through SOCIALACCOUNT_ADAPTER.

@@ -1,0 +1,16 @@
+{% extends "admin/change_form.html" %}
+
+{% block submit_buttons_bottom %}
+  {{ block.super }}
+  {% if original and original.status == "pending" %}
+    <div class="submit-row" style="margin-top: 8px;">
+      <label for="id_confirm" style="font-weight: normal; margin-right: 1.5em;">
+        <input type="checkbox" name="confirm" value="yes" id="id_confirm">
+        I verified that this profile belongs to the authenticated identity.
+      </label>
+      <input type="submit" name="_approve_and_link" value="Approve and link" class="default">
+      <input type="submit" name="_reject" value="Reject">
+      <input type="submit" name="_mark_duplicate" value="Mark duplicate">
+    </div>
+  {% endif %}
+{% endblock %}

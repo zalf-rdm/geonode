@@ -1,0 +1,146 @@
+{% extends "account/base.html" %}
+
+{% load i18n %}
+
+{% block head_title %}{% trans "Link your ORCID login" %}{% endblock %}
+
+{% block body_outer %}
+<div class="row" style="margin-top: 40px;">
+  <div class="col-md-6 col-md-offset-3 col-sm-8 col-sm-offset-2">
+    <div class="panel panel-default" style="border-radius: 8px; box-shadow: 0 2px 12px rgba(0,0,0,0.08);">
+      <div class="panel-body" style="padding: 30px 40px;">
+
+        {% if submitted %}
+          {% if reused %}
+            <h2>{% trans "Your linking request is already open" %}</h2>
+            <p>
+              {% blocktrans %}We already have a request from this ORCID login:{% endblocktrans %}
+              <strong>{{ reference }}</strong> ({{ status }}).
+              {% blocktrans %}We did not create a second request.{% endblocktrans %}
+            </p>
+          {% else %}
+            <h2>{% trans "Your linking request has been received" %}</h2>
+            <p>
+              {% blocktrans %}Thank you. Your request reference is{% endblocktrans %}
+              <strong>{{ reference }}</strong>.
+            </p>
+          {% endif %}
+
+          <p>
+            {% blocktrans %}Our data service team will check that the existing contributor profile belongs to you. If it does, we will connect your ORCID login to that profile. Your datasets, authorship, contact roles and permissions stay attached to the same profile.{% endblocktrans %}
+          </p>
+          <p>
+            {% blocktrans %}You can contact{% endblocktrans %}
+            <a href="mailto:{{ contact_email }}?subject=Account%20linking%20{{ reference }}">{{ contact_email }}</a>
+            {% blocktrans %}and quote the reference above if you need to add information.{% endblocktrans %}
+          </p>
+          <p class="text-muted">
+            {% blocktrans %}Once the link is in place, sign in with ORCID again. The linking page will not appear.{% endblocktrans %}
+          </p>
+          <p>
+            <a class="btn btn-primary" href="{% url 'home' %}">{% trans "Back to homepage" %}</a>
+            <a class="btn btn-default" href="{% url 'account_login' %}">{% trans "Back to login" %}</a>
+          </p>
+
+        {% elif claim %}
+          <h2>
+            {% if claim.reason == "signup_closed" %}
+              {% trans "New account creation is currently disabled" %}
+            {% elif claim.reason == "artificial" %}
+              {% trans "Link this contributor profile to your ORCID login" %}
+            {% else %}
+              {% trans "Link your ORCID login to your existing profile" %}
+            {% endif %}
+          </h2>
+
+          {% if claim.reason == "signup_closed" %}
+            <p class="text-muted">
+              {% blocktrans %}You signed in with ORCID successfully, but new repository accounts are currently created by the data service team.{% endblocktrans %}
+            </p>
+            <p>
+              {% blocktrans %}If you already have a contributor profile, request a link below. If you are a new contributor, contact us to request an account.{% endblocktrans %}
+            </p>
+          {% elif claim.reason == "artificial" %}
+            <p class="text-muted">
+              {% blocktrans %}Your ORCID login is valid. The matching repository profile is currently an attribution-only contributor profile: it is referenced by published datasets, but it cannot sign in.{% endblocktrans %}
+            </p>
+            <p>
+              {% blocktrans %}To let you manage that profile and keep its dataset roles, we can connect your active ORCID login to it.{% endblocktrans %}
+            </p>
+          {% else %}
+            <p class="text-muted">
+              {% blocktrans %}Your ORCID login is valid. This is not an error in your ORCID account: the email address is already used by an existing contributor profile in this repository.{% endblocktrans %}
+            </p>
+            <p>
+              {% blocktrans %}That profile already has a role on one or more published datasets — for example as owner, author, point of contact or contributor. It may also hold permissions or group memberships. Creating a second account would split those records.{% endblocktrans %}
+            </p>
+            <p>
+              {% blocktrans %}To give you access without duplicating your data, we need to connect (merge) your active ORCID login with this existing profile. This is a one-time manual check so that nobody can take over an existing record.{% endblocktrans %}
+            </p>
+          {% endif %}
+
+          <table class="table table-condensed" style="margin: 20px 0;">
+            <tbody>
+              {% if claim.full_name %}
+                <tr><th style="width: 35%;">{% trans "Authenticated name" %}</th><td>{{ claim.full_name }}</td></tr>
+              {% endif %}
+              {% if claim.orcid %}
+                <tr><th>{% trans "ORCID iD" %}</th><td>{{ claim.orcid }}</td></tr>
+              {% endif %}
+              {% if claim.email %}
+                <tr><th>{% trans "Email" %}</th><td>{{ claim.email }}</td></tr>
+              {% endif %}
+            </tbody>
+          </table>
+
+          <h3>{% trans "What happens next" %}</h3>
+          <ol>
+            <li>{% blocktrans %}We verify that the existing contributor profile belongs to you.{% endblocktrans %}</li>
+            <li>{% blocktrans %}We connect your ORCID login to that profile.{% endblocktrans %}</li>
+            <li>{% blocktrans %}You sign in with ORCID again and reach your datasets and profile.{% endblocktrans %}</li>
+          </ol>
+
+          <p>
+            {% blocktrans %}If you do not recognize this profile, do not request a link; contact us first.{% endblocktrans %}
+            <a href="mailto:{{ contact_email }}?subject=Account%20linking%20question">{{ contact_email }}</a>
+          </p>
+
+          <form method="post" action="">
+            {% csrf_token %}
+            <div class="form-group">
+              <label for="claim-message">{% trans "Message (optional)" %}</label>
+              <textarea id="claim-message" name="message" class="form-control" rows="4"
+                        placeholder="{% trans 'Your institution, ORCID iD, datasets you are associated with, …' %}"></textarea>
+            </div>
+            <button type="submit" class="btn btn-primary">
+              {% if claim.reason == "signup_closed" %}
+                {% trans "Request an account" %}
+              {% else %}
+                {% trans "Request account linking" %}
+              {% endif %}
+            </button>
+          </form>
+
+          <p class="text-muted small" style="margin-top: 15px;">
+            {% blocktrans %}After approval, sign in with ORCID again. The existing profile keeps its datasets; only the login is connected.{% endblocktrans %}
+          </p>
+          <p>
+            <a href="{% url 'home' %}">{% trans "Back to homepage" %}</a>
+          </p>
+
+        {% else %}
+          <h2>{% trans "Account linking" %}</h2>
+          <p>
+            {% blocktrans %}Your login session has expired, or the request was already submitted. Please start the ORCID login again.{% endblocktrans %}
+          </p>
+          <p>
+            <a class="btn btn-primary" href="{% url 'account_login' %}">{% trans "Start login" %}</a>
+            <a class="btn btn-default" href="{% url 'home' %}">{% trans "Back to homepage" %}</a>
+          </p>
+        {% endif %}
+
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
