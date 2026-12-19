@@ -2365,6 +2365,25 @@ if SOCIALACCOUNT_ONLY:
     ACCOUNT_OPEN_SIGNUP = False  # closes CustomSignupView (signup_closed.html)
     SOCIALACCOUNT_WITH_GEONODE_LOCAL_SINGUP = False  # hides local form on signup page
     ACCOUNT_EMAIL_VERIFICATION = "none"  # required by allauth system check
+
+# ZALF: new social identities can either be signed up automatically (open),
+# only when their verified email does not collide with an existing profile
+# (email_conflict), or never (closed). In the latter two cases the ZALF adapter
+# sends the user to the account-claim page instead of the allauth signup form.
+#
+SOCIALACCOUNT_SIGNUP_POLICY = os.environ.get("SOCIALACCOUNT_SIGNUP_POLICY", "open").lower()
+if SOCIALACCOUNT_SIGNUP_POLICY not in ("open", "email_conflict", "closed"):
+    logger.warning(
+        "Invalid SOCIALACCOUNT_SIGNUP_POLICY %r; falling back to 'open'",
+        SOCIALACCOUNT_SIGNUP_POLICY,
+    )
+    SOCIALACCOUNT_SIGNUP_POLICY = "open"
+#
+#   ZALF: address shown on the account-claim page and used for admin notifications.
+#
+SOCIALACCOUNT_CLAIM_CONTACT_EMAIL = (
+    os.environ.get("SOCIALACCOUNT_CLAIM_CONTACT_EMAIL") or THEME_ACCOUNT_CONTACT_EMAIL
+)
 #
 #   Used internally to reference the configuration of allauth
 #
@@ -2632,5 +2651,6 @@ if KEYCLOAK_SSO_ENABLED:
     SOCIALACCOUNT_EMAIL_AUTHENTICATION = False
     SOCIALACCOUNT_EMAIL_AUTHENTICATION_AUTO_CONNECT = False
     # OIDC callbacks carry authenticated session information, including the ID token.
-    SOCIALACCOUNT_ADAPTER = "geonode.people.adapters.CentralKeycloakSocialAdapter"
+    # ZALF: account-claim / central Keycloak social adapter.
+    SOCIALACCOUNT_ADAPTER = "geonode.zalf.adapters.CentralKeycloakSocialAdapter"
     MIDDLEWARE = tuple(item for item in MIDDLEWARE if item != "geonode.zalf.middleware.KeycloakSilentSSOMiddleware")

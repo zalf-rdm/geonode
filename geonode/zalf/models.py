@@ -1,4 +1,5 @@
 from urllib.parse import quote, urlencode
+from uuid import uuid4
 
 from django.conf import settings
 from django.core.cache import cache
@@ -6,7 +7,7 @@ from django.core.validators import RegexValidator
 from django.db import models
 from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
-from django.utils import translation
+from django.utils import timezone, translation
 from django.utils.text import slugify
 
 from geonode.assets.models import Asset, cleanup_asset_data
@@ -480,3 +481,113 @@ class DownloadPackage(models.Model):
     @property
     def is_ready(self):
         return self.state == self.STATE_READY and self.asset_id is not None
+
+
+# ---------------------------------------------------------------------------
+# Account claims (issue #954)
+# ---------------------------------------------------------------------------
+
+
+class ProfileAccountState(models.Model):
+    """ZALF-specific account classification for an existing GeoNode profile.
+
+    Kept outside ``people.Profile`` so the upstream user model and migrations
+    stay untouched. A missing row means ``real``.
+    """
+
+    class Kind(models.TextChoices):
+        REAL = "real", "Real user"
+        ARTIFICIAL = "artificial", "Attribution-only contributor"
+        CLAIMED = "claimed", "Claimed contributor"
+
+    profile = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="account_state",
+    )
+    kind = models.CharField(
+        max_length=20,
+        choices=Kind.choices,
+        default=Kind.REAL,
+        db_index=True,
+    )
+
+    class Meta:
+        verbose_name = "profile account state"
+        verbose_name_plural = "profile account states"
+
+    def __str__(self):
+        return f"{self.profile} ({self.get_kind_display()})"
+
+
+def account_kind(profile):
+    """Return the ZALF account kind, defaulting to real when no state row exists."""
+    state = getattr(profile, "account_state", None)
+    return state.kind if state else ProfileAccountState.Kind.REAL
+
+
+def generate_claim_reference():
+    """Human-readable reference for a claim request, e.g. CR-20261218-A1B2C3."""
+    return f"CR-{timezone.now():%Y%m%d}-{uuid4().hex[:6].upper()}"
+
+
+class ClaimRequest(models.Model):
+    """Request to link a Keycloak/ORCID identity to an existing local profile."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        DUPLICATE = "duplicate", "Duplicate"
+
+    reference = models.CharField(
+        max_length=32, unique=True, editable=False, default=generate_claim_reference
+    )
+    provider = models.CharField(max_length=50, default="ORCID")
+    subject = models.CharField("Keycloak subject", max_length=255)
+    email = models.EmailField("authenticated email", blank=True)
+    orcid = models.CharField("ORCID iD", max_length=64, blank=True)
+    full_name = models.CharField("full name", max_length=255, blank=True)
+    first_name = models.CharField("first name", max_length=150, blank=True)
+    last_name = models.CharField("last name", max_length=150, blank=True)
+    old_username = models.CharField("original username", max_length=150, blank=True)
+    old_email = models.EmailField("original email", blank=True)
+    old_first_name = models.CharField("original first name", max_length=150, blank=True)
+    old_last_name = models.CharField("original last name", max_length=150, blank=True)
+    message = models.TextField(blank=True)
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PENDING, db_index=True
+    )
+    profile = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="linked profile",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="claim_requests",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    handled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        verbose_name="handled by",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    handled_at = models.DateTimeField(null=True, blank=True)
+    note = models.TextField("admin note", blank=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+        verbose_name = "claim request"
+        verbose_name_plural = "claim requests"
+        constraints = [
+            models.UniqueConstraint(
+                fields=("provider", "subject"),
+                name="unique_claim_request_per_social_identity",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.reference} ({self.email or self.subject})"
