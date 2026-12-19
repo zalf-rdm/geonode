@@ -540,9 +540,7 @@ class ClaimRequest(models.Model):
         REJECTED = "rejected", "Rejected"
         DUPLICATE = "duplicate", "Duplicate"
 
-    reference = models.CharField(
-        max_length=32, unique=True, editable=False, default=generate_claim_reference
-    )
+    reference = models.CharField(max_length=32, unique=True, editable=False, default=generate_claim_reference)
     provider = models.CharField(max_length=50, default="ORCID")
     subject = models.CharField("Keycloak subject", max_length=255)
     email = models.EmailField("authenticated email", blank=True)
@@ -555,9 +553,7 @@ class ClaimRequest(models.Model):
     old_first_name = models.CharField("original first name", max_length=150, blank=True)
     old_last_name = models.CharField("original last name", max_length=150, blank=True)
     message = models.TextField(blank=True)
-    status = models.CharField(
-        max_length=20, choices=Status.choices, default=Status.PENDING, db_index=True
-    )
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING, db_index=True)
     profile = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         verbose_name="linked profile",

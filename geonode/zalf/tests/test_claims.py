@@ -142,7 +142,8 @@ class SignupPolicyTests(TestCase):
         self.sociallogin.user.username = "placeholder"
 
     @override_settings(SOCIALACCOUNT_SIGNUP_POLICY="closed")
-    def test_closed_policy_redirects_new_login(self):
+    @mock.patch.object(adapters, "get_data_extractor", return_value=None)
+    def test_closed_policy_redirects_new_login(self, _mock_extractor):
         with self.assertRaises(ImmediateHttpResponse):
             self.adapter.pre_social_login(self.request, self.sociallogin)
         self.assertEqual(self.request.session["social_claim"]["email"], "existing@example.org")
@@ -167,9 +168,7 @@ class SignupPolicyTests(TestCase):
             self.adapter.pre_social_login(self.request, self.sociallogin)
 
     def test_existing_user_orcid_identifier_is_backfilled(self):
-        user = get_user_model().objects.create_user(
-            username="0000-0002-3494-0258", email="existing@example.org"
-        )
+        user = get_user_model().objects.create_user(username="0000-0002-3494-0258", email="existing@example.org")
         user.orcid_identifier = ""
         user.save(update_fields=["orcid_identifier"])
 
