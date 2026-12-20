@@ -44,10 +44,14 @@ change. The workflow validates that the value is a legal Docker tag prefix befor
 
 ## `docker-publish-production.yml` — production images
 
-- Trigger: every branch push, but the job only runs when `github.ref_name == vars.PRODUCTION_BRANCH`.
-  A push elsewhere skips the job before a runner is allocated; the only visible trace is a
-  skipped run. Manual dispatch from a non-production ref fails the configuration step on purpose,
-  so a development commit can never be published as `latest`.
+- Trigger: pushes to `GeoNode-v*` release branches and `production`. The static pattern keeps
+  feature branches (and therefore pull requests) from starting the workflow at all, so no
+  skipped production check appears on PRs. The job still runs only when
+  `github.ref_name == vars.PRODUCTION_BRANCH`; a push to another matching branch (for example
+  the old 4.4.3 line) skips before a runner is allocated. If `PRODUCTION_BRANCH` moves outside
+  those patterns, add it to `on.push.branches` too. Manual dispatch from a non-production ref
+  fails the configuration step on purpose, so a development commit can never be published as
+  `latest`.
 - Tags: `latest` (floating; what a production deployment pulls), `v5.0.3-zalf001.<run>` from
   `PRODUCTION_VERSION` (immutable release tag, for pinning and rollback), `sha-<short>`.
 - **No concurrency group**: GitHub drops queued runs that share one, and every commit on
