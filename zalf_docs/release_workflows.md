@@ -5,7 +5,7 @@ Two workflows publish images, both from `.github/workflows/` and both configured
 
 | Variable | Used by | Meaning | Example |
 | --- | --- | --- | --- |
-| `MAIN_IMAGE_NAME` | `docker-publish-main.yml` | image repository built from `main` | `zalf/geonode-dev` |
+| `MAIN_IMAGE_NAME` | `docker-publish-main.yml` | image repository built from `main` | `zalf/geonode` |
 | `PRODUCTION_BRANCH` | `docker-publish-production.yml`, `base-image-refresh.yml` | the long-lived production branch | `production` |
 | `PRODUCTION_IMAGE_NAME` | `docker-publish-production.yml` | image repository built from the production branch | `zalf/geonode` |
 | `PRODUCTION_VERSION` | `docker-publish-production.yml` | tag prefix for production images (no run number) | `v5.0.3-zalf001` |
@@ -17,7 +17,7 @@ is why the production workflow starts on every branch push and filters inside th
 Set them with (run once per repository, not stored in the code):
 
 ```bash
-gh variable set MAIN_IMAGE_NAME        --repo zalf-rdm/geonode --body "zalf/geonode-dev"
+gh variable set MAIN_IMAGE_NAME        --repo zalf-rdm/geonode --body "zalf/geonode"
 gh variable set PRODUCTION_IMAGE_NAME  --repo zalf-rdm/geonode --body "zalf/geonode"
 gh variable set PRODUCTION_BRANCH      --repo zalf-rdm/geonode --body "production"
 gh variable set PRODUCTION_VERSION     --repo zalf-rdm/geonode --body "v5.0.3-zalf001"
@@ -29,9 +29,11 @@ change. The workflow validates that the value is a legal Docker tag prefix befor
 ## `docker-publish-main.yml` — development images
 
 - Trigger: every push to `main` (plus manual dispatch).
-- Repository: `MAIN_IMAGE_NAME`, currently **`zalf/geonode-dev`**. Main and production
-  publish to separate repositories, so the production `latest` tag and release tags never
-  contain unreleased main code, and a dev deployment needs no tag filter to avoid them.
+- Repository: `MAIN_IMAGE_NAME`, currently **`zalf/geonode`**, shared with production.
+  Development and production are separated by tags, not repositories: main publishes
+  `<version>-dev` tags, while production publishes `latest` and release tags. A development
+  deployment must use an `allowTags` filter for the immutable dev tags so it never follows
+  `latest` or a production release.
 - Tags: `<version>-dev` (floating), `<version>-dev.<run-number>` (immutable), `sha-<short>`.
   `<version>` is the GeoNode version from `geonode/__init__.py` (`__version_str__`, currently
   `5.0.3`), the same literal `pyproject.toml` uses for its dynamic project version. The
@@ -39,8 +41,9 @@ change. The workflow validates that the value is a legal Docker tag prefix befor
 - Serialised per branch: a newer commit cancels an in-flight build, so the moving
   `<version>-dev` tag never lands on an older commit than one already running.
 - Cache is scoped `main`, so main and production builds do not evict each other's layers.
-- The fizz image updater follows `zalf/geonode-dev` (immutable `<version>-dev.<run>` tags,
-  `newest-build`). Draven deployments keep using `zalf/geonode`.
+- The fizz image updater follows `zalf/geonode` with an `allowTags` filter for immutable
+  `<version>-dev.<run>` tags (`newest-build`). Draven deployments use the same repository
+  with production release tags.
 
 ## `docker-publish-production.yml` — production images
 

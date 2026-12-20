@@ -5,12 +5,12 @@ name: Docker Build and Push (main)
 # The image repository is a repository variable rather than a literal, so an
 # instance can publish into its own namespace without editing this file:
 #
-#   MAIN_IMAGE_NAME   e.g. "zalf/geonode-dev"  (name only, no tag)
+#   MAIN_IMAGE_NAME   e.g. "zalf/geonode"  (name only, no tag)
 #
-# Development builds deliberately use a separate repository from the production
-# workflow (`zalf/geonode`), so `latest` and the release tags stay production
-# only and a test deployment can follow main builds (see the fizz image
-# updater) without an allowTags rule having to separate the two.
+# Main and production builds share this repository. Development is identified
+# exclusively by the `-dev` tag suffix; production uses `latest` and release
+# tags. A development deployment must therefore filter for the immutable
+# `<version>-dev.<run>` tags rather than following the repository blindly.
 #
 # Tags produced (VERSION is read from geonode/__init__.py, currently 5.0.3):
 #   <version>-dev          floating development tag, re-pointed by every build
@@ -18,7 +18,8 @@ name: Docker Build and Push (main)
 #   sha-<short sha>       commit traceability
 #
 # Using the GeoNode version in the tag keeps the dev line self-describing and
-# lets the fizz image updater follow it with a single allowTags rule.
+# lets the fizz image updater follow it with a single allowTags rule, while
+# production tags remain in the same repository.
 #
 # The cache-bust arguments are unique per run, so a published image always
 # re-resolves apt and PyPI instead of restoring those layers from the cache.
