@@ -34,10 +34,12 @@ change. The workflow validates that the value is a legal Docker tag prefix befor
   `<version>-dev` tags, while production publishes `latest` and release tags. A development
   deployment must use an `allowTags` filter for the immutable dev tags so it never follows
   `latest` or a production release.
-- Tags: `<version>-dev` (floating), `<version>-dev.<run-number>` (immutable), `sha-<short>`.
-  `<version>` is the GeoNode version from `geonode/__init__.py` (`__version_str__`, currently
-  `5.0.3`), the same literal `pyproject.toml` uses for its dynamic project version. The
-  workflow parses it instead of importing GeoNode, so the build image needs no extra tooling.
+- Tags: `<version>-dev` (floating), `<version>-dev.<run-number>` (immutable), and
+  `sha-<short>-dev`. `<version>` is the GeoNode version from `geonode/__init__.py`
+  (`__version_str__`, currently `5.0.3`), the same literal `pyproject.toml` uses for its
+  dynamic project version. The workflow parses it instead of importing GeoNode, so the build
+  image needs no extra tooling. The `-dev` suffix on the SHA tag keeps it distinct from the
+  production workflow's `sha-<short>` tag in the shared repository.
 - Serialised per branch: a newer commit cancels an in-flight build, so the moving
   `<version>-dev` tag never lands on an older commit than one already running.
 - Cache is scoped `main`, so main and production builds do not evict each other's layers.

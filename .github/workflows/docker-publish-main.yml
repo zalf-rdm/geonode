@@ -7,15 +7,16 @@ name: Docker Build and Push (main)
 #
 #   MAIN_IMAGE_NAME   e.g. "zalf/geonode"  (name only, no tag)
 #
-# Main and production builds share this repository. Development is identified
-# exclusively by the `-dev` tag suffix; production uses `latest` and release
-# tags. A development deployment must therefore filter for the immutable
-# `<version>-dev.<run>` tags rather than following the repository blindly.
+# Main and production builds share this repository. Development version tags
+# use the `-dev` suffix; production uses `latest` and release tags. A development
+# deployment must therefore filter for the immutable `<version>-dev.<run>` tags
+# rather than following the repository blindly. The main-branch SHA tag also
+# carries `-dev` so it cannot overwrite a production SHA tag.
 #
 # Tags produced (VERSION is read from geonode/__init__.py, currently 5.0.3):
 #   <version>-dev          floating development tag, re-pointed by every build
 #   <version>-dev.<run>    immutable, one per build -- pin a deployment to this
-#   sha-<short sha>       commit traceability
+#   sha-<short sha>-dev    commit traceability, distinct from production SHA tags
 #
 # Using the GeoNode version in the tag keeps the dev line self-describing and
 # lets the fizz image updater follow it with a single allowTags rule, while
@@ -102,7 +103,7 @@ jobs:
           tags: |
             type=raw,value=${{ steps.version.outputs.value }}-dev
             type=raw,value=${{ steps.version.outputs.value }}-dev.${{ github.run_number }}
-            type=sha,format=short
+            type=sha,format=short,suffix=-dev
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v5
