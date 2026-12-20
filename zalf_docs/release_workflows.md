@@ -58,6 +58,9 @@ change. The workflow validates that the value is a legal Docker tag prefix befor
   production should leave an image behind.
 - Both workflows pass `APT_CACHE_BUST`/`PYTHON_DEPENDENCY_CACHE_BUST` with the run id, so each
   published image re-resolves apt and PyPI instead of restoring those layers from the cache.
+- Pull requests targeting `main`, a `GeoNode-v*` release branch or `production` run the same
+  `GeoNode Test Suites` and `Code formatting` workflows as main. Diff coverage compares against
+  the pull request's base branch, not `origin/main`, so a backport report reflects the prod diff.
 
 ## Weekly OS updates in production — `base-image-refresh.yml`
 
