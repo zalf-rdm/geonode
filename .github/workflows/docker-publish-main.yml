@@ -5,12 +5,20 @@ name: Docker Build and Push (main)
 # The image repository is a repository variable rather than a literal, so an
 # instance can publish into its own namespace without editing this file:
 #
-#   MAIN_IMAGE_NAME   e.g. "zalf/geonode"  (name only, no tag)
+#   MAIN_IMAGE_NAME   e.g. "zalf/geonode-dev"  (name only, no tag)
 #
-# Tags produced:
-#   main              floating development tag, re-pointed by every build
-#   main-<run>        immutable, one per build -- pin a deployment to this
-#   sha-<short sha>   commit traceability
+# Development builds deliberately use a separate repository from the production
+# workflow (`zalf/geonode`), so `latest` and the release tags stay production
+# only and a test deployment can follow main builds (see the fizz image
+# updater) without an allowTags rule having to separate the two.
+#
+# Tags produced (VERSION is read from geonode/__init__.py, currently 5.0.3):
+#   <version>-dev          floating development tag, re-pointed by every build
+#   <version>-dev.<run>    immutable, one per build -- pin a deployment to this
+#   sha-<short sha>       commit traceability
+#
+# Using the GeoNode version in the tag keeps the dev line self-describing and
+# lets the fizz image updater follow it with a single allowTags rule.
 #
 # The cache-bust arguments are unique per run, so a published image always
 # re-resolves apt and PyPI instead of restoring those layers from the cache.
@@ -57,6 +65,25 @@ jobs:
         with:
           submodules: recursive
 
+      # pyproject.toml reads the version dynamically from the same literal
+      # (setuptools reads __version_str__ statically), so parse the file instead
+      # of importing geonode, which would require the runtime dependencies.
+      - name: Resolve GeoNode version
+        id: version
+        run: |
+          set -euo pipefail
+          VERSION=$(sed -n 's/^__version_str__[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' geonode/__init__.py | head -n 1)
+          if [ -z "${VERSION}" ]; then
+            echo "::error::Could not read __version_str__ from geonode/__init__.py."
+            exit 1
+          fi
+          if ! [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([._-][0-9A-Za-z]+)*$ ]]; then
+            echo "::error::GeoNode version '${VERSION}' is not a usable Docker tag prefix."
+            exit 1
+          fi
+          echo "value=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "Development tags: ${VERSION}-dev, ${VERSION}-dev.${GITHUB_RUN_NUMBER}"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -72,8 +99,8 @@ jobs:
         with:
           images: ${{ env.IMAGE_NAME }}
           tags: |
-            type=raw,value=main
-            type=raw,value=main-${{ github.run_number }}
+            type=raw,value=${{ steps.version.outputs.value }}-dev
+            type=raw,value=${{ steps.version.outputs.value }}-dev.${{ github.run_number }}
             type=sha,format=short
 
       - name: Build and push Docker image

@@ -5,7 +5,7 @@ Two workflows publish images, both from `.github/workflows/` and both configured
 
 | Variable | Used by | Meaning | Example |
 | --- | --- | --- | --- |
-| `MAIN_IMAGE_NAME` | `docker-publish-main.yml` | image repository built from `main` | `zalf/geonode` |
+| `MAIN_IMAGE_NAME` | `docker-publish-main.yml` | image repository built from `main` | `zalf/geonode-dev` |
 | `PRODUCTION_BRANCH` | `docker-publish-production.yml`, `base-image-refresh.yml` | the long-lived production branch | `production` |
 | `PRODUCTION_IMAGE_NAME` | `docker-publish-production.yml` | image repository built from the production branch | `zalf/geonode` |
 | `PRODUCTION_VERSION` | `docker-publish-production.yml` | tag prefix for production images (no run number) | `v5.0.3-zalf001` |
@@ -17,7 +17,7 @@ is why the production workflow starts on every branch push and filters inside th
 Set them with (run once per repository, not stored in the code):
 
 ```bash
-gh variable set MAIN_IMAGE_NAME        --repo zalf-rdm/geonode --body "zalf/geonode"
+gh variable set MAIN_IMAGE_NAME        --repo zalf-rdm/geonode --body "zalf/geonode-dev"
 gh variable set PRODUCTION_IMAGE_NAME  --repo zalf-rdm/geonode --body "zalf/geonode"
 gh variable set PRODUCTION_BRANCH      --repo zalf-rdm/geonode --body "production"
 gh variable set PRODUCTION_VERSION     --repo zalf-rdm/geonode --body "v5.0.3-zalf001"
@@ -29,23 +29,38 @@ change. The workflow validates that the value is a legal Docker tag prefix befor
 ## `docker-publish-main.yml` — development images
 
 - Trigger: every push to `main` (plus manual dispatch).
-- Tags: `main` (floating), `main-<run-number>` (immutable), `sha-<short>`.
-- Serialised per branch: a newer commit cancels an in-flight build, so the moving `main` tag
-  never lands on an older commit than one already running.
+- Repository: `MAIN_IMAGE_NAME`, currently **`zalf/geonode-dev`**. Main and production
+  publish to separate repositories, so the production `latest` tag and release tags never
+  contain unreleased main code, and a dev deployment needs no tag filter to avoid them.
+- Tags: `<version>-dev` (floating), `<version>-dev.<run-number>` (immutable), `sha-<short>`.
+  `<version>` is the GeoNode version from `geonode/__init__.py` (`__version_str__`, currently
+  `5.0.3`), the same literal `pyproject.toml` uses for its dynamic project version. The
+  workflow parses it instead of importing GeoNode, so the build image needs no extra tooling.
+- Serialised per branch: a newer commit cancels an in-flight build, so the moving
+  `<version>-dev` tag never lands on an older commit than one already running.
 - Cache is scoped `main`, so main and production builds do not evict each other's layers.
+- The fizz image updater follows `zalf/geonode-dev` (immutable `<version>-dev.<run>` tags,
+  `newest-build`). Draven deployments keep using `zalf/geonode`.
 
 ## `docker-publish-production.yml` — production images
 
-- Trigger: every branch push, but the job only runs when `github.ref_name == vars.PRODUCTION_BRANCH`.
-  A push elsewhere skips the job before a runner is allocated; the only visible trace is a
-  skipped run. Manual dispatch from a non-production ref fails the configuration step on purpose,
-  so a development commit can never be published as `latest`.
+- Trigger: pushes to `GeoNode-v*` release branches and `production`. The static pattern keeps
+  feature branches (and therefore pull requests) from starting the workflow at all, so no
+  skipped production check appears on PRs. The job still runs only when
+  `github.ref_name == vars.PRODUCTION_BRANCH`; a push to another matching branch (for example
+  the old 4.4.3 line) skips before a runner is allocated. If `PRODUCTION_BRANCH` moves outside
+  those patterns, add it to `on.push.branches` too. Manual dispatch from a non-production ref
+  fails the configuration step on purpose, so a development commit can never be published as
+  `latest`.
 - Tags: `latest` (floating; what a production deployment pulls), `v5.0.3-zalf001.<run>` from
   `PRODUCTION_VERSION` (immutable release tag, for pinning and rollback), `sha-<short>`.
 - **No concurrency group**: GitHub drops queued runs that share one, and every commit on
   production should leave an image behind.
 - Both workflows pass `APT_CACHE_BUST`/`PYTHON_DEPENDENCY_CACHE_BUST` with the run id, so each
   published image re-resolves apt and PyPI instead of restoring those layers from the cache.
+- Pull requests targeting `main`, a `GeoNode-v*` release branch or `production` run the same
+  `GeoNode Test Suites` and `Code formatting` workflows as main. Diff coverage compares against
+  the pull request's base branch, not `origin/main`, so a backport report reflects the prod diff.
 
 ## Weekly OS updates in production — `base-image-refresh.yml`
 
@@ -67,7 +82,8 @@ Ubuntu updates, and opens a pull request **against the production branch**:
 
 ## Release flow
 
-1. Development lands on `main`; `docker-publish-main.yml` publishes a `main-*` image per commit.
+1. Development lands on `main`; `docker-publish-main.yml` publishes a
+   `<version>-dev.<run>` image per commit.
 2. When a release is ready, merge `main` into the production branch (variable
    `PRODUCTION_BRANCH`). The merge is a commit on that branch, so a
    `v5.0.3-zalf001.<run>` image and `latest` are published.

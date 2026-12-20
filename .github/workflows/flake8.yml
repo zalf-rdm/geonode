@@ -2,10 +2,10 @@ name: "Code formatting"
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, "GeoNode-v*", "production" ]
   pull_request:
-    # The branches below must be a subset of the branches above
-    branches: [ main ]
+    # The branches below must be a subset of the branches above.
+    branches: [ main, "GeoNode-v*", "production" ]
 
 jobs:
   validate:

@@ -2,7 +2,9 @@ name: GeoNode Test Suites
 
 on:
   pull_request:
-    branches: [ main ]
+    # main plus the production release branches; the validation and test
+    # workflows should gate production backports too.
+    branches: [ main, "GeoNode-v*", "production" ]
     types: [ opened, synchronize, reopened, ready_for_review ]
   workflow_dispatch:
 
@@ -24,7 +26,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           # diff-cover compares the coverage report against the merge base, so the full history has
-          # to be present -- the default shallow clone has no origin/main to diff against.
+          # to be present -- the default shallow clone has no origin/<base branch> to diff against.
           fetch-depth: 0
 
       - name: Build the stack images
@@ -205,17 +207,21 @@ jobs:
 
       - name: Report diff coverage
         if: always()
+        env:
+          # Production pulls target GeoNode-v*/production, so compare against the
+          # PR base rather than assuming main. Dispatched runs fall back to main.
+          BASE_REF: ${{ github.base_ref || 'main' }}
         run: |
           [ -f coverage.xml ] || { echo "no coverage.xml, skipping diff coverage"; exit 0; }
           pip install --quiet diff-cover
           # The checkout above uses fetch-depth: 0, so the history is already complete and no depth
           # argument belongs here -- `--depth=0` is not valid git syntax and aborts the step with
           # "fatal: depth 0 is not a positive number".
-          git fetch --no-tags origin main
+          git fetch --no-tags origin "${BASE_REF}"
           # Report-only for now: no --fail-under, so this annotates the pull request without
           # blocking it. Raise it to a threshold once real numbers are known.
           diff-cover coverage.xml \
-            --compare-branch=origin/main \
+            --compare-branch="origin/${BASE_REF}" \
             --src-roots . \
             --markdown-report diff-cover.md \
             --diff-range-notation '..' || true
