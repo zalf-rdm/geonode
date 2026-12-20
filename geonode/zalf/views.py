@@ -1,13 +1,19 @@
 from django.conf import settings
+from django.contrib import messages
+from django.core.mail import send_mail
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template.loader import render_to_string
+from django.urls import reverse
 from django.utils import translation
+from django.utils.decorators import method_decorator
 from django.utils.translation import gettext as _
+from django.views import View
+from django.views.decorators.cache import never_cache
 
 from geonode.base.models import ResourceBase
 from geonode.utils import resolve_object
-from geonode.zalf.models import HighlightedCase, TrainingResource
+from geonode.zalf.models import ClaimRequest, HighlightedCase, TrainingResource
 from geonode.zalf.api.cms_utils import render_markdown
 
 # The site's other languages (fr, es, it) fall back to the English setting:
@@ -174,3 +180,79 @@ def llms_txt(request):
         },
     )
     return HttpResponse(content, content_type="text/plain; charset=utf-8")
+
+
+@method_decorator(never_cache, name="dispatch")
+class SocialAccountClaimView(View):
+    """Explain an account conflict and let the user request a manual link."""
+
+    template_name = "zalf/account_claim.html"
+
+    def _context(self, request, **extra):
+        return {
+            "claim": request.session.get("social_claim"),
+            "contact_email": settings.SOCIALACCOUNT_CLAIM_CONTACT_EMAIL,
+            "submitted": False,
+            **extra,
+        }
+
+    def get(self, request):
+        return render(request, self.template_name, self._context(request))
+
+    def post(self, request):
+        claim = request.session.get("social_claim")
+        if not claim:
+            return render(request, self.template_name, self._context(request))
+
+        if not claim.get("subject"):
+            messages.error(request, _("The login session is incomplete. Please start the login again."))
+            return render(request, self.template_name, self._context(request))
+
+        claim_request, created = ClaimRequest.objects.get_or_create(
+            provider=claim.get("provider", "ORCID"),
+            subject=claim.get("subject", ""),
+            defaults={
+                "email": claim.get("email", ""),
+                "orcid": claim.get("orcid", ""),
+                "full_name": claim.get("full_name", ""),
+                "first_name": claim.get("first_name", ""),
+                "last_name": claim.get("last_name", ""),
+                "message": request.POST.get("message", "").strip(),
+            },
+        )
+
+        if created:
+            try:
+                send_mail(
+                    subject=f"GeoNode account claim {claim_request.reference}",
+                    message=(
+                        "A user requested to link their Keycloak/ORCID identity to an existing "
+                        "GeoNode profile.\n\n"
+                        f"Reference: {claim_request.reference}\n"
+                        f"Provider: {claim_request.provider}\n"
+                        f"Keycloak subject: {claim_request.subject}\n"
+                        f"ORCID iD: {claim_request.orcid or '-'}\n"
+                        f"Authenticated email: {claim_request.email or '-'}\n"
+                        f"Name: {claim_request.full_name or '-'}\n"
+                        f"Message: {claim_request.message or '-'}\n\n"
+                        f"Review: {request.build_absolute_uri(reverse('admin:zalf_claimrequest_change', args=[claim_request.pk]))}\n"
+                    ),
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    recipient_list=[settings.SOCIALACCOUNT_CLAIM_CONTACT_EMAIL],
+                    fail_silently=True,
+                )
+            except Exception:
+                pass
+
+        request.session.pop("social_claim", None)
+        return render(
+            request,
+            self.template_name,
+            self._context(
+                request,
+                submitted=True,
+                reference=claim_request.reference,
+                reused=not created,
+                status=claim_request.get_status_display(),
+            ),
+        )

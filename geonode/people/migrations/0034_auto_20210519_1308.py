@@ -10,9 +10,19 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.AlterField(
-            model_name='profile',
-            name='first_name',
-            field=models.CharField(blank=True, max_length=30, verbose_name='first name'),
+        # Databases created with the ZALF 4.4.3 branch already have
+        # first_name as varchar(150).  Shrinking it to 30 here and growing it
+        # back in 0035 can fail if an existing first name is longer than 30
+        # characters, so only update the migration state for this intermediate
+        # step.
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.AlterField(
+                    model_name='profile',
+                    name='first_name',
+                    field=models.CharField(blank=True, max_length=30, verbose_name='first name'),
+                ),
+            ],
+            database_operations=[],
         ),
     ]

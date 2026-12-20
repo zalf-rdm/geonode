@@ -42,7 +42,7 @@ from geonode.api.views import verify_token, user_info, roles, users, admin_role
 from geonode import geoserver
 from geonode.utils import check_ogc_backend
 from geonode.base import register_url_event
-from geonode.zalf.views import imprint as zalf_imprint, llms_txt, robots_txt
+from geonode.zalf.views import SocialAccountClaimView, imprint as zalf_imprint, llms_txt, robots_txt
 from .people.views import CustomSignupView, CustomLoginView
 from oauth2_provider.urls import app_name as oauth2_app_name, base_urlpatterns, oidc_urlpatterns
 
@@ -125,6 +125,8 @@ urlpatterns += [
     # Social views
     re_path(r"^account/signup/", CustomSignupView.as_view(), name="account_signup"),
     re_path(r"^account/login/", CustomLoginView.as_view(), name="account_login"),
+    # ZALF: account-claim page (issue #954); keep this before the allauth include.
+    re_path(r"^account/claim/$", SocialAccountClaimView.as_view(), name="socialaccount_claim"),
     re_path(r"^account/", include("allauth.urls")),
     re_path(r"^invitations/", include("geonode.invitations.urls", namespace="geonode.invitations")),
     re_path(r"^people/", include("geonode.people.urls")),

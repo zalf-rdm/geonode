@@ -3,13 +3,17 @@ from django.core.exceptions import PermissionDenied
 from django.db import models as django_models
 from django.template.response import TemplateResponse
 from django.urls import path
+from django.utils import timezone
 
 from geonode.assets.admin import PrettyJSONWidget
 
+from .claims import ClaimError, link_claim
 from .models import (
+    ClaimRequest,
     DownloadPackage,
     HighlightedCase,
     HomepageSection,
+    ProfileAccountState,
     S3Asset,
     SpotlightBanner,
     Topic,
@@ -223,3 +227,101 @@ class S3AssetAdmin(admin.ModelAdmin):
 
     def has_add_permission(self, request):
         return False
+
+
+@admin.register(ProfileAccountState)
+class ProfileAccountStateAdmin(admin.ModelAdmin):
+    list_display = ("profile", "kind")
+    list_filter = ("kind",)
+    search_fields = ("profile__username", "profile__email", "profile__orcid_identifier")
+    autocomplete_fields = ("profile",)
+
+
+@admin.register(ClaimRequest)
+class ClaimRequestAdmin(admin.ModelAdmin):
+    list_display = ("reference", "email", "orcid", "status", "created_at", "profile")
+    list_filter = ("status", "provider", "created_at")
+    search_fields = ("reference", "email", "orcid", "subject", "full_name", "first_name", "last_name")
+    autocomplete_fields = ("profile",)
+    readonly_fields = (
+        "reference",
+        "provider",
+        "subject",
+        "email",
+        "full_name",
+        "old_username",
+        "old_email",
+        "old_first_name",
+        "old_last_name",
+        "status",
+        "message",
+        "created_at",
+        "handled_by",
+        "handled_at",
+    )
+    fieldsets = (
+        (None, {"fields": ("reference", "status", "profile", "note")}),
+        (
+            "Authenticated identity",
+            {
+                "fields": (
+                    "provider",
+                    "subject",
+                    "email",
+                    "orcid",
+                    "full_name",
+                    "first_name",
+                    "last_name",
+                    "message",
+                )
+            },
+        ),
+        ("Original profile", {"fields": ("old_username", "old_email", "old_first_name", "old_last_name")}),
+        ("Handling", {"fields": ("handled_by", "handled_at", "created_at")}),
+    )
+    change_form_template = "admin/zalf/claimrequest/change_form.html"
+
+    def response_change(self, request, obj):
+        if "_reject" in request.POST:
+            if obj.status == obj.Status.PENDING:
+                obj.status = obj.Status.REJECTED
+                obj.handled_by = request.user
+                obj.handled_at = timezone.now()
+                obj.save(update_fields=["status", "handled_by", "handled_at"])
+                self.message_user(request, "Claim request rejected.")
+            return self._redirect_back(request)
+
+        if "_mark_duplicate" in request.POST:
+            if obj.status == obj.Status.PENDING:
+                obj.status = obj.Status.DUPLICATE
+                obj.handled_by = request.user
+                obj.handled_at = timezone.now()
+                obj.save(update_fields=["status", "handled_by", "handled_at"])
+                self.message_user(request, "Claim request marked as duplicate.")
+            return self._redirect_back(request)
+
+        if "_approve_and_link" in request.POST:
+            if request.POST.get("confirm") != "yes":
+                self.message_user(
+                    request,
+                    "Confirm that you verified the identity before linking.",
+                    messages.ERROR,
+                )
+                return self._redirect_back(request)
+            try:
+                link_claim(obj, request.user)
+            except ClaimError as exc:
+                self.message_user(request, str(exc), messages.ERROR)
+            else:
+                self.message_user(
+                    request,
+                    "Identity linked. The profile username is now the ORCID iD.",
+                )
+            return self._redirect_back(request)
+        return super().response_change(request, obj)
+
+    @staticmethod
+    def _redirect_back(request):
+        from django.http import HttpResponseRedirect
+
+        return HttpResponseRedirect(request.path)

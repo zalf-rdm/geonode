@@ -97,7 +97,16 @@ class ProfileAdmin(admin.ModelAdmin):
         "groups",
         "organization",
     )
-    search_fields = ("username", "organization__organization", "profile", "first_name", "last_name", "email")
+    # ZALF: include orcid_identifier so the account-claim admin can find profiles by ORCID iD.
+    search_fields = (
+        "username",
+        "organization__organization",
+        "profile",
+        "first_name",
+        "last_name",
+        "email",
+        "orcid_identifier",
+    )
     # readonly_fields = ("groups", )
     ordering = ("username",)
     filter_horizontal = (
