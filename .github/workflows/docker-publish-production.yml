@@ -9,11 +9,17 @@ name: Docker Build and Push (production)
 #   PRODUCTION_IMAGE_NAME    e.g. "zalf/geonode"      (name only, no tag)
 #   PRODUCTION_VERSION       e.g. "v5.0.3-zalf001"    (tag prefix, no run number)
 #
-# GitHub Actions does not evaluate expressions in `on.push.branches`, so this
-# workflow starts on every branch push and the *job* decides whether the push
-# is the production branch. A non-matching push allocates no runner -- the job
-# is skipped at evaluation time -- so the only cost is a skipped run in the
-# Actions tab.
+# GitHub Actions does not evaluate expressions in `on.push.branches`, so the
+# trigger is a static pattern (`GeoNode-v*` release branches plus `production`)
+# and the *job* decides which matching push is the configured production
+# branch. Feature branches therefore never start this workflow, so no skipped
+# check appears on pull requests. A push to another `GeoNode-v*` branch (for
+# example the old 4.4.3 line) still starts the run but skips the job before a
+# runner is allocated.
+#
+# If `PRODUCTION_BRANCH` ever moves outside these patterns, add it to
+# `on.push.branches` as well -- the job-level guard alone would not start a
+# run for that branch.
 #
 # Tags produced:
 #   <PRODUCTION_VERSION>.<run>  immutable release tag, e.g. v5.0.3-zalf001.42 --
@@ -34,7 +40,9 @@ name: Docker Build and Push (production)
 
 on:
   push:
-    branches: [ "**" ]
+    # Static filter because GitHub cannot read PRODUCTION_BRANCH here. Keep it
+    # in sync with the variable: release branches and the common fallback name.
+    branches: [ "GeoNode-v*", "production" ]
   workflow_dispatch:
 
 permissions:
