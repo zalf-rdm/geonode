@@ -61,6 +61,17 @@ class PackageTooLarge(Exception):
 
 
 @dataclass
+class SourceFile:
+    """A file to add to a package and its path relative to the resource folder."""
+
+    path: str
+    arcname: str
+    size: int = 0
+    sha256: str = ""
+    origin: str = ""
+
+
+@dataclass
 class ManifestEntry:
     arcname: str
     resource_id: int
@@ -71,6 +82,43 @@ class ManifestEntry:
     # Where a fetched file came from; empty for original and export. Appended
     # last so an existing reader of the manifest still parses the columns it knows.
     origin: str = ""
+
+
+def _canonical_arcname(name):
+    """Return a relative, canonical ZIP member name or raise ValueError."""
+    if name is None:
+        raise ValueError("archive path is empty")
+    name = str(name).replace("\\", "/")
+    if not name or name.startswith("/") or (len(name) > 1 and name[0].isalpha() and name[1] == ":"):
+        raise ValueError(f"archive path is not relative: {name!r}")
+    parts = []
+    for part in name.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            raise ValueError(f"archive path contains traversal: {name!r}")
+        if any(ord(character) < 32 for character in part):
+            raise ValueError(f"archive path contains a control character: {name!r}")
+        parts.append(part)
+    if not parts:
+        raise ValueError("archive path is empty")
+    return "/".join(parts)
+
+
+def _allocate_arcname(folder, name, used, start):
+    """Allocate a unique member name, including file/directory conflict checks."""
+    prefix = _canonical_arcname(folder)
+    base = _canonical_arcname(name)
+    suffix = start
+    candidate = _canonical_arcname(f"{prefix}/{base}")
+    while any(
+        candidate == existing or candidate.startswith(f"{existing}/") or existing.startswith(f"{candidate}/")
+        for existing in used
+    ):
+        candidate = _canonical_arcname(f"{prefix}/{suffix}-{base}")
+        suffix += 1
+    used.add(candidate)
+    return candidate
 
 
 # ---------------------------------------------------------------------------
@@ -105,6 +153,13 @@ def _local_files(resource):
     """
     Files of the resource's own LocalAsset, as (present, missing).
 
+    Directory locations are expanded recursively and keep their path relative
+    to that directory. This preserves layouts such as datapackage.json next to
+    data/ and prevents equal basenames in different subdirectories colliding.
+    Empty directories contribute no files. Symlinks are reported in `missing`
+    and never followed, so packaging cannot read outside the asset tree through
+    a link or silently skip a linked directory.
+
     `missing` matters: an asset that records files none of which are on disk is
     not the same as a resource that never had any, and the difference has to
     reach the report rather than quietly shrinking the package.
@@ -114,7 +169,33 @@ def _local_files(resource):
         return [], []
     present, missing = [], []
     for path in asset.location or []:
-        (present if os.path.isfile(path) else missing).append(path)
+        if os.path.islink(path):
+            missing.append(path)
+            continue
+        if os.path.isfile(path):
+            present.append(SourceFile(path=path, arcname=os.path.basename(path)))
+            continue
+        if not os.path.isdir(path):
+            missing.append(path)
+            continue
+        directory = os.path.basename(os.path.normpath(path))
+        walk_errors = []
+        for root, directories, names in os.walk(path, followlinks=False, onerror=walk_errors.append):
+            for name in list(directories):
+                candidate = os.path.join(root, name)
+                if os.path.islink(candidate):
+                    missing.append(candidate)
+                    directories.remove(name)
+            directories.sort()
+            for name in sorted(names):
+                file_path = os.path.join(root, name)
+                if os.path.islink(file_path) or not os.path.isfile(file_path):
+                    missing.append(file_path)
+                    continue
+                relative = os.path.relpath(file_path, path)
+                arcname = os.path.join(directory, relative).replace(os.sep, "/")
+                present.append(SourceFile(path=file_path, arcname=arcname))
+        missing.extend(error.filename or path for error in walk_errors)
     return present, missing
 
 
@@ -275,6 +356,25 @@ def _folder(resource):
     return f"{resource.resource_type}s/{resource.pk}-{slugify(resource.title)[:60] or 'resource'}"
 
 
+def _prepare_files(resource, files, origins, total, max_bytes):
+    """Validate and read every source file before writing any of them."""
+    folder = _folder(resource)
+    used = set()
+    resource_total = 0
+    for index, source_file in enumerate(files, start=1):
+        path = source_file.path
+        if os.path.islink(path) or not os.path.isfile(path):
+            raise FileNotFoundError(f"its stored file is not a regular file: {path}")
+        source_file.arcname = _allocate_arcname(folder, source_file.arcname, used, index)
+        source_file.size = os.path.getsize(path)
+        resource_total += source_file.size
+        if max_bytes and total + resource_total > max_bytes:
+            raise PackageTooLarge(f"Package exceeds ZALF_DOWNLOAD_PACKAGE_MAX_BYTES ({max_bytes} bytes)")
+        source_file.sha256 = _sha256(path)
+        source_file.origin = origins.get(path, "")
+    return resource_total
+
+
 def package_filename(map_obj):
     return f"{slugify(map_obj.title)[:80] or 'data-collection'}-{map_obj.pk}.zip"
 
@@ -372,7 +472,8 @@ def _resource_files(resource, work_dir, remaining_bytes, references, fetched):
             remaining_bytes -= fetched[-1].size
 
     if fetched:
-        return [item.path for item in fetched], "external", {item.path: item.url for item in fetched}
+        files = [SourceFile(path=item.path, arcname=os.path.basename(item.path)) for item in fetched]
+        return files, "external", {item.path: item.url for item in fetched}
 
     if can_export(resource):
         if remaining_bytes is not None and remaining_bytes <= 0:
@@ -382,7 +483,7 @@ def _resource_files(resource, work_dir, remaining_bytes, references, fetched):
             )
         path = ZalfDatasetExporter(resource).export_to(work_dir, f"{resource.pk}", max_bytes=remaining_bytes)
         fetched.append(external_data.FetchedFile(path=path, url="", size=0, content_type=""))
-        return [path], "export", {}
+        return [SourceFile(path=path, arcname=os.path.basename(path))], "export", {}
     return [], "", {}
 
 
@@ -409,6 +510,7 @@ def build_package_file(map_obj, build_dir):
             files, source, origins = [], "", {}
             try:
                 files, source, origins = _resource_files(resource, work_dir, remaining, found, fetched)
+                resource_total = _prepare_files(resource, files, origins, total, max_bytes)
             except PackageTooLarge:
                 raise
             except Exception as error:
@@ -422,31 +524,22 @@ def build_package_file(map_obj, build_dir):
                     _discard(item.path)
                 references.extend(found)
                 continue
+            total += resource_total
             references.extend(found)
             if not files:
                 skipped.append(resource)
                 continue
-            folder, used = _folder(resource), set()
-            for index, path in enumerate(files, start=1):
-                size = os.path.getsize(path)
-                total += size
-                if max_bytes and total > max_bytes:
-                    raise PackageTooLarge(f"Package exceeds ZALF_DOWNLOAD_PACKAGE_MAX_BYTES ({max_bytes} bytes)")
-                name = os.path.basename(path)
-                if name in used:
-                    name = f"{index}-{name}"
-                used.add(name)
-                arcname = f"{folder}/{name}"
-                archive.write(path, arcname)
+            for source_file in files:
+                archive.write(source_file.path, source_file.arcname)
                 entries.append(
                     ManifestEntry(
-                        arcname,
+                        source_file.arcname,
                         resource.pk,
                         resource.title,
                         source,
-                        size,
-                        _sha256(path),
-                        origins.get(path, ""),
+                        source_file.size,
+                        source_file.sha256,
+                        source_file.origin,
                     )
                 )
             for item in fetched:
