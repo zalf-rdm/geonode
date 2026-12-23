@@ -6,7 +6,9 @@ name: Static Checks
 
 on:
   pull_request:
-    branches: [ main ]
+    # main plus the production release branches: a backport that touches workflow
+    # YAML or the number-reservation script must be linted and tested too.
+    branches: [ main, "GeoNode-v*", "production" ]
     types: [ opened, synchronize, reopened, ready_for_review ]
   workflow_dispatch:
 
@@ -39,3 +41,68 @@ jobs:
         with:
           dockerfile: Dockerfile
           failure-threshold: error
+
+      # The production build number is run_number anchored to PRODUCTION_VERSION, and the
+      # anchor is derived from the run titles alone -- so it can be tested without the API,
+      # Docker or the registry (zalf-rdm/geonode#970).
+      - name: Test the production build numbering
+        run: |
+          set -euo pipefail
+          script="${GITHUB_WORKSPACE}/.github/scripts/production-build-number.sh"
+
+          # Scenario: v5.0.3-zalf001 ran up to run 40, v5.0.3-zalf002 started at run 41.
+          # Rows are "run_number<TAB>display_title", newest first, exactly as the workflow
+          # fetches them. Runs recorded before `run-name` existed carry a commit message
+          # (or the workflow name, for a manual dispatch) instead of the version marker.
+          expect() {
+            local description="$1" expected="$2" version="$3" run="$4" override="$5" rows="$6"
+            local got
+            got="$(printf '%s\n' "${rows}" | "${script}" "${version}" "${run}" "${override}" 2>/dev/null)"
+            if [ "${got}" != "${expected}" ]; then
+              echo "::error::${description}: expected ${expected}, got ${got}"
+              exit 1
+            fi
+            echo "ok: ${description} -> ${got}"
+          }
+
+          expect "deploying the change starts a new series at 1" 1 \
+            v5.0.3-zalf002 33 "" \
+            $'32\tDocker Build and Push (production)\n31\tMerge branch main'
+
+          expect "the next run of that version continues at 2" 2 \
+            v5.0.3-zalf002 34 "" \
+            $'33\tproduction v5.0.3-zalf002\n32\tDocker Build and Push (production)'
+
+          expect "updating PRODUCTION_VERSION resets to 1" 1 \
+            v5.0.3-zalf002 41 "" \
+            $'40\tproduction v5.0.3-zalf001'
+
+          expect "the series continues after the reset" 3 \
+            v5.0.3-zalf002 43 "" \
+            $'42\tproduction v5.0.3-zalf002\n41\tproduction v5.0.3-zalf002\n40\tproduction v5.0.3-zalf001'
+
+          expect "the current run is skipped when it is listed" 3 \
+            v5.0.3-zalf002 43 "" \
+            $'43\tproduction v5.0.3-zalf002\n42\tproduction v5.0.3-zalf002\n41\tproduction v5.0.3-zalf002\n40\tproduction v5.0.3-zalf001'
+
+          expect "a manual anchor renumbers the series" 1 \
+            v5.0.3-zalf002 50 "v5.0.3-zalf002=50" \
+            $'49\tproduction v5.0.3-zalf002'
+
+          expect "an anchor for another version is ignored" 2 \
+            v5.0.3-zalf002 41 "v5.0.3-zalf001=41" \
+            $'40\tproduction v5.0.3-zalf002\n39\tproduction v5.0.3-zalf001'
+
+          expect "no history at all keeps the run number" 7 \
+            v5.0.3-zalf002 7 "" \
+            ""
+
+          # An anchor in the future would produce a negative number: refuse to publish.
+          if printf '40\tproduction v5.0.3-zalf002\n' \
+            | "${script}" v5.0.3-zalf002 41 "v5.0.3-zalf002=99" >/dev/null 2>&1; then
+            echo "::error::an anchor beyond the current run must be rejected"
+            exit 1
+          fi
+          echo "ok: an anchor beyond the current run is rejected"
+
+          echo "Production build numbering ok."
