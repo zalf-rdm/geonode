@@ -81,6 +81,7 @@ from geonode.base.api.filters import (
     FacetVisibleResourceFilter,
     FavoriteFilter,
     TKeywordsFilter,
+    AuthorFilter,
     AdvertisedFilter,
 )
 from geonode.groups.models import GroupProfile, Group
@@ -534,6 +535,7 @@ class ResourceBaseViewSet(ApiPresetsInitializer, DynamicModelViewSet, Advertised
     permission_classes = [IsAuthenticatedOrReadOnly, UserHasPerms]
     filter_backends = [
         TKeywordsFilter,
+        AuthorFilter,
         AdvertisedFilter,
         DynamicFilterBackend,
         DynamicSortingFilter,
