@@ -22,6 +22,7 @@ import logging
 from django.utils.translation import gettext_lazy as _
 from django.contrib.auth import get_user_model
 from django.db.models import Count
+from django.db.models import F
 from django.db.models import Q
 
 from geonode.facets.models import FacetProvider, DEFAULT_FACET_PAGE_SIZE, FACET_TYPE_USER
@@ -174,22 +175,34 @@ class AuthorFacetProvider(FacetProvider):
             from geonode.base.models import ResourceBase
 
             queryset = ResourceBase.objects.none()
-        q = queryset.filter(contacts__contactrole__role=Roles.METADATA_AUTHOR.role_value)
+
+        # zalf-rdm/geonode#965: go through the ContactRole rows of *this* resource, not
+        # `contacts__contactrole__role`. The reverse join resolves the role among that user's
+        # ContactRole rows anywhere, so a user who is only a processor somewhere was counted --
+        # and listed -- as an author, with an inflated count. The aliases below keep the
+        # `username` / `first_name` / `last_name` keys get_display_name() reads.
+        q = queryset.filter(contactrole__role=Roles.METADATA_AUTHOR.role_value)
 
         if topic_contains:
             q = q.filter(
-                Q(contacts__username__icontains=topic_contains)
-                | Q(contacts__first_name__icontains=topic_contains)
-                | Q(contacts__last_name__icontains=topic_contains)
+                Q(contactrole__contact__username__icontains=topic_contains)
+                | Q(contactrole__contact__first_name__icontains=topic_contains)
+                | Q(contactrole__contact__last_name__icontains=topic_contains)
             )
 
         if keys:
             logger.debug("Filtering by keys %r", keys)
-            q = q.filter(contacts__in=keys)
+            q = q.filter(contactrole__contact__in=keys)
 
         q = (
-            q.values("contacts", "contacts__username", "contacts__first_name", "contacts__last_name")
-            .annotate(count=Count("contacts", distinct=True))
+            q.annotate(
+                contact=F("contactrole__contact"),
+                username=F("contactrole__contact__username"),
+                first_name=F("contactrole__contact__first_name"),
+                last_name=F("contactrole__contact__last_name"),
+            )
+            .values("contact", "username", "first_name", "last_name")
+            .annotate(count=Count("contact", distinct=True))
             .order_by("-count")
         )
 
@@ -201,7 +214,7 @@ class AuthorFacetProvider(FacetProvider):
 
         topics = [
             {
-                "key": r["contacts"],
+                "key": r["contact"],
                 "label": get_display_name(r),
                 "count": r["count"],
             }

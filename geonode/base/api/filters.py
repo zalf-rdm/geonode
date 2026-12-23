@@ -30,8 +30,9 @@ from django.db import models
 from django.db.models import Exists, OuterRef, Subquery
 from django.db.models.constants import LOOKUP_SEP
 
-from geonode.base.models import ThesaurusKeyword
+from geonode.base.models import ContactRole, ThesaurusKeyword
 from geonode.favorite.models import Favorite
+from geonode.people import Roles
 from geonode.base.bbox_utils import filter_bbox
 
 logger = logging.getLogger(__name__)
@@ -152,6 +153,55 @@ class TKeywordsFilter(BaseFilterBackend):
                 queryset = queryset.filter(tkeywords__id__in=tklist_by_t)
 
         return queryset
+
+
+class AuthorFilter(BaseFilterBackend):
+    """
+    Apply `filter{author...}` against the ContactRole rows of a resource.
+
+    ResourceBaseSerializer declares `author` -- and upstream's `metadata_author` -- as a
+    ContactRoleField, and ResourceBase.metadata_author is a Python property over
+    contacts/ContactRole rather than a column. DynamicFilterBackend therefore cannot rewrite
+    the filter into an ORM path and the request dies with "metadata_author is not a valid field
+    for ResourceBase" (HTTP 500, zalf-rdm/geonode#965). The params are popped before it runs,
+    the same way TKeywordsFilter handles filter{tkeywords}.
+
+    The lookup goes through ContactRole rather than `contacts__contactrole__role`: the latter
+    resolves the role among *that user's* ContactRole rows anywhere, so the same filter also
+    matched resources where the user holds a different role. Matching on a subquery of the
+    through model keeps both conditions on the same (resource, contact) pair.
+
+    Only the positive forms the facets emit are handled: `filter{author.pk.in}` as advertised
+    by AuthorFacetProvider, and the bare `filter{author}` equality form.
+    """
+
+    # Both names address the same contacts; `author` is this fork's, `metadata_author` upstream's.
+    FIELDS = ("author", "metadata_author")
+    SHAPES = ("{}.pk.in", "{}")
+    ROLE = Roles.METADATA_AUTHOR.role_value
+
+    def filter_queryset(self, request, queryset, view):
+        # we must make the GET mutable since the params are popped
+        request.GET._mutable = True
+        try:
+            values = []
+            for field in self.FIELDS:
+                for shape in self.SHAPES:
+                    values.extend(request.GET.pop(f"filter{{{shape.format(field)}}}", []))
+        finally:
+            request.GET._mutable = False
+
+        pks = set()
+        for value in values:
+            try:
+                pks.add(int(str(value).strip()))
+            except ValueError:
+                # not a user pk, so it cannot match one
+                logger.info("Ignoring non numeric author filter value %r", value)
+        if not pks:
+            return queryset
+
+        return queryset.filter(pk__in=ContactRole.objects.filter(role=self.ROLE, contact_id__in=pks).values("resource"))
 
 
 class FavoriteFilter(BaseFilterBackend):

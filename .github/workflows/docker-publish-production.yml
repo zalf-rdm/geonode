@@ -22,14 +22,23 @@ name: Docker Build and Push (production)
 # run for that branch.
 #
 # Tags produced:
-#   <PRODUCTION_VERSION>.<run>  immutable release tag, e.g. v5.0.3-zalf001.42 --
-#                               pin a deployment/rollback to this
-#   latest                      floating; what a production deployment pulls
-#   sha-<short sha>             commit traceability
+#   <PRODUCTION_VERSION>.<build>  immutable release tag, e.g. v5.0.3-zalf001.42 --
+#                                 pin a deployment/rollback to this
+#   latest                        floating; what a production deployment pulls
+#   sha-<short sha>               commit traceability
+#
+# <build> is github.run_number anchored to PRODUCTION_VERSION: the first run that
+# carries a new version starts again at 1 (zalf-rdm/geonode#970). The anchor is read
+# from the run history -- this workflow records the version it built in `run-name`,
+# and .github/scripts/production-build-number.sh finds the last run of the previous
+# version -- so updating PRODUCTION_VERSION resets the number on its own. An optional
+# PRODUCTION_BUILD_START variable ("<version>=<run_number>") renumbers a series on
+# purpose. See zalf_docs/release_workflows.md.
 #
 # No concurrency group on purpose: GitHub drops queued runs that share a group,
 # and every production commit should leave an image behind. Overlapping builds
-# are rare and only cost time.
+# are rare and only cost time; run numbers are unique per run, so two builds can
+# never pick the same build number.
 #
 # The cache-bust arguments are unique per run, so every production image
 # re-resolves apt and PyPI instead of restoring those layers from the cache --
@@ -37,6 +46,12 @@ name: Docker Build and Push (production)
 # effective once merged.
 #
 # Nothing here deploys. Rolling an image out is a separate, manual step.
+
+# Every run records the PRODUCTION_VERSION it built, so the build number can be
+# anchored to the version instead of to the workflow's lifetime (see the header).
+# Runs recorded before this existed carry their commit message as the title, which
+# is what makes the first run after this change start a new series at 1.
+run-name: "production ${{ vars.PRODUCTION_VERSION }}"
 
 on:
   push:
@@ -47,6 +62,8 @@ on:
 
 permissions:
   contents: read
+  # read: the build number is derived from this workflow's run history.
+  actions: read
 
 jobs:
   build-and-push:
@@ -64,6 +81,9 @@ jobs:
       IMAGE_NAME: ${{ vars.PRODUCTION_IMAGE_NAME }}
       PRODUCTION_BRANCH: ${{ vars.PRODUCTION_BRANCH }}
       IMAGE_VERSION: ${{ vars.PRODUCTION_VERSION }}
+      # Optional manual anchor, "<version>=<run_number>"; honoured only when the
+      # version matches, so a stale value cannot stop a later bump from resetting.
+      BUILD_START_OVERRIDE: ${{ vars.PRODUCTION_BUILD_START }}
 
     steps:
       - name: Resolve configuration
@@ -99,6 +119,28 @@ jobs:
         with:
           submodules: recursive
 
+      # The build number is run_number anchored to the version: the run history says
+      # which version each run built, so the first run of a new PRODUCTION_VERSION
+      # starts at 1 again. Pure API read, no state is written anywhere.
+      - name: Resolve the build number
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          workflow_file="$(basename "${GITHUB_WORKFLOW_REF%%@*}")"
+          rows="$(
+            gh api --paginate \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow_file}/runs?per_page=100&branch=${PRODUCTION_BRANCH}" \
+              --jq '.workflow_runs[] | [.run_number, .display_title] | @tsv'
+          )"
+          number="$(
+            printf '%s\n' "${rows}" \
+              | .github/scripts/production-build-number.sh "${IMAGE_VERSION}" "${GITHUB_RUN_NUMBER}" "${BUILD_START_OVERRIDE}"
+          )"
+          echo "Image tag: ${IMAGE_NAME}:${IMAGE_VERSION}.${number} (run ${GITHUB_RUN_NUMBER})."
+          echo "number=${number}" >> "${GITHUB_OUTPUT}"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -114,7 +156,7 @@ jobs:
         with:
           images: ${{ env.IMAGE_NAME }}
           tags: |
-            type=raw,value=${{ env.IMAGE_VERSION }}.${{ github.run_number }}
+            type=raw,value=${{ env.IMAGE_VERSION }}.${{ steps.build.outputs.number }}
             type=raw,value=latest
             type=sha,format=short
 

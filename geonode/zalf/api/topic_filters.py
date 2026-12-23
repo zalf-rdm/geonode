@@ -55,17 +55,6 @@ UNSUPPORTED_FILTER_KEYS = {
     # Dropped on request: the catalogue's region vocabulary is geographic rather
     # than thematic, so it does not make a useful topic.
     "filter{regions.code.in}",
-    # Broken in this fork, so a topic must not be able to generate it.
-    # ResourceBaseSerializer declares `author` with source="metadata_author"
-    # (serializers.py:691), but ResourceBase.metadata_author is a Python
-    # property over the contacts/ContactRole relation, not a column — so
-    # dynamic-rest cannot build an ORM path and the request dies with
-    # "metadata_author is not a valid field for ResourceBase" (HTTP 500).
-    # AuthorFacetProvider advertises the key regardless, which is why the
-    # catalogue's own Authors sidebar facet is affected too; that is a
-    # pre-existing bug tracked separately. Use `owner` instead, which is a real
-    # FK and filters correctly.
-    "filter{author.pk.in}",
 }
 
 # TKeywordsFilter (geonode/base/api/filters.py) pops filter{tkeywords} before
