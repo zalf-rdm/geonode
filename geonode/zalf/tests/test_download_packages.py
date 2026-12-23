@@ -13,6 +13,7 @@ import io
 import os
 import shutil
 import tempfile
+import unittest
 import zipfile
 from unittest import mock
 
@@ -201,6 +202,42 @@ class TestPackageContents(PackageTestBase):
         self.assertIn("MANIFEST.txt", names)
         self.assertFalse(any(str(private_dataset.pk) + "-" in name for name in names))
 
+    def test_directory_backed_original_files_keep_their_relative_paths(self):
+        asset_dir = tempfile.mkdtemp(dir=self.tmp)
+        data_dir = os.path.join(asset_dir, "data")
+        os.makedirs(os.path.join(data_dir, "nested"))
+        datapackage = os.path.join(asset_dir, "datapackage.json")
+        with open(datapackage, "wb") as target:
+            target.write(b"{}")
+        contents = {
+            "one.csv": b"one",
+            "nested/two.csv": b"two",
+            "nested/one.csv": b"three",
+        }
+        for name, content in contents.items():
+            with open(os.path.join(data_dir, name), "wb") as target:
+                target.write(content)
+        dataset = self.dataset("directory_ds", [datapackage, data_dir])
+        publish(self.map)
+        publish(dataset)
+
+        package = self.build()
+
+        self.assertEqual(package.state, DownloadPackage.STATE_READY, package.error)
+        self.assertEqual(package.warnings, "")
+        archive = self.archive(package)
+        prefix = f"datasets/{dataset.pk}-directory_ds"
+        expected = {f"{prefix}/datapackage.json": b"{}"}
+        expected.update({f"{prefix}/data/{name}": content for name, content in contents.items()})
+        names = archive.namelist()
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(set(names), set(expected) | {"MANIFEST.txt"})
+        for name, content in expected.items():
+            self.assertEqual(archive.read(name), content)
+        manifest = archive.read("MANIFEST.txt").decode()
+        for name in expected:
+            self.assertIn(name, manifest)
+
     def test_manifest_lists_checksums_and_the_package_is_linked_to_the_map(self):
         dataset = self.dataset("ds", [self.file("a.csv", b"x,y\n1,2\n")])
         publish(self.map)
@@ -386,6 +423,55 @@ class TestPackageContents(PackageTestBase):
         remote = self.remote_dataset("remote_guard")
         with self.assertRaises(ValueError):
             download_packages.ZalfDatasetExporter(remote)
+
+
+class TestArchiveNames(PackageTestBase):
+    def test_unsafe_arcnames_are_rejected(self):
+        for name in (
+            None,
+            "",
+            ".",
+            "../outside",
+            "data/../outside",
+            "..\\outside",
+            "/absolute",
+            "C:\\outside",
+            "data/\x00bad",
+            "data/\n_bad",
+        ):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                download_packages._canonical_arcname(name)
+        self.assertEqual(
+            download_packages._canonical_arcname("data/./nested//file.csv"),
+            "data/nested/file.csv",
+        )
+
+    def test_collision_allocation_is_unique_and_avoids_file_directory_conflicts(self):
+        used = set()
+        first = download_packages._allocate_arcname("datasets/1", "data/foo", used, 1)
+        second = download_packages._allocate_arcname("datasets/1", "data/foo", used, 2)
+        third = download_packages._allocate_arcname("datasets/1", "data/foo", used, 3)
+        self.assertEqual(
+            (first, second, third), ("datasets/1/data/foo", "datasets/1/2-data/foo", "datasets/1/3-data/foo")
+        )
+        self.assertEqual(len(used), 3)
+
+        used = {"datasets/1/data/foo", "datasets/1/3-data/foo"}
+        self.assertEqual(
+            download_packages._allocate_arcname("datasets/1", "data/foo", used, 3),
+            "datasets/1/4-data/foo",
+        )
+
+        used = {"datasets/1/data"}
+        self.assertEqual(
+            download_packages._allocate_arcname("datasets/1", "data/file", used, 2),
+            "datasets/1/2-data/file",
+        )
+        used = {"datasets/1/data/file"}
+        self.assertEqual(
+            download_packages._allocate_arcname("datasets/1", "data", used, 2),
+            "datasets/1/2-data",
+        )
 
 
 class TestTriggers(PackageTestBase):
@@ -1785,6 +1871,103 @@ class TestExternalDataInPackages(PackageTestBase):
         self.assertIn("soil.dbf", package.warnings)
         names = self.archive(package).namelist()
         self.assertFalse(any(f"datasets/{dataset.pk}-" in name for name in names), names)
+        self.assertIn(f"datasets/{good.pk}-good_ds/other.shp", names)
+        self.assertEqual(checks.check_package(package).status, checks.INCOMPLETE)
+
+    def test_a_missing_asset_directory_is_not_silently_ignored(self):
+        asset_dir = tempfile.mkdtemp(dir=self.tmp)
+        datapackage = os.path.join(asset_dir, "datapackage.json")
+        with open(datapackage, "wb") as target:
+            target.write(b"{}")
+        missing_dir = os.path.join(asset_dir, "data")
+        dataset = self.dataset("missing_dir_ds", [datapackage, missing_dir])
+        good = self.dataset("good_ds", [self.file("other.shp", b"shape")])
+        publish(self.map)
+        publish(dataset)
+        publish(good)
+
+        package = self.build()
+
+        self.assertEqual(package.state, DownloadPackage.STATE_READY, package.error)
+        self.assertIn(missing_dir, package.warnings)
+        names = self.archive(package).namelist()
+        self.assertFalse(any(f"datasets/{dataset.pk}-" in name for name in names), names)
+        self.assertIn(f"datasets/{good.pk}-good_ds/other.shp", names)
+        self.assertEqual(checks.check_package(package).status, checks.INCOMPLETE)
+
+    def test_an_unreadable_asset_directory_is_not_silently_ignored(self):
+        asset_dir = tempfile.mkdtemp(dir=self.tmp)
+        datapackage = os.path.join(asset_dir, "datapackage.json")
+        with open(datapackage, "wb") as target:
+            target.write(b"{}")
+        data_dir = os.path.join(asset_dir, "data")
+        os.makedirs(data_dir)
+        dataset = self.dataset("unreadable_dir_ds", [datapackage, data_dir])
+
+        def fail_walk(path, followlinks=None, onerror=None):
+            onerror(PermissionError(13, "Permission denied", path))
+            return iter(())
+
+        with mock.patch.object(download_packages.os, "walk", side_effect=fail_walk):
+            present, missing = download_packages._local_files(dataset)
+
+        self.assertEqual([item.arcname for item in present], ["datapackage.json"])
+        self.assertEqual(missing, [data_dir])
+
+    @unittest.skipUnless(os.name == "posix", "requires POSIX symbolic links")
+    def test_symlinks_are_reported_and_not_followed(self):
+        asset_dir = tempfile.mkdtemp(dir=self.tmp)
+        data_dir = os.path.join(asset_dir, "data")
+        os.makedirs(data_dir)
+        datapackage = os.path.join(asset_dir, "datapackage.json")
+        with open(datapackage, "wb") as target:
+            target.write(b"{}")
+        outside_dir = tempfile.mkdtemp(dir=self.tmp)
+        secret = os.path.join(outside_dir, "secret.csv")
+        with open(secret, "wb") as target:
+            target.write(b"secret")
+        file_link = os.path.join(data_dir, "file-link.csv")
+        os.symlink(secret, file_link)
+        dir_link = os.path.join(data_dir, "dir-link")
+        os.symlink(outside_dir, dir_link)
+        dataset = self.dataset("links_ds", [datapackage, data_dir])
+
+        present, missing = download_packages._local_files(dataset)
+
+        self.assertEqual([item.arcname for item in present], ["datapackage.json"])
+        self.assertEqual(set(missing), {file_link, dir_link})
+
+        top_level = self.dataset("top_link_ds", [file_link])
+        present, missing = download_packages._local_files(top_level)
+        self.assertEqual(present, [])
+        self.assertEqual(missing, [file_link])
+
+    def test_a_read_error_is_a_resource_warning(self):
+        asset_dir = tempfile.mkdtemp(dir=self.tmp)
+        data_dir = os.path.join(asset_dir, "data")
+        os.makedirs(data_dir)
+        bad_file = os.path.join(data_dir, "bad.csv")
+        with open(bad_file, "wb") as target:
+            target.write(b"bad")
+        bad = self.dataset("bad_read_ds", [data_dir])
+        good = self.dataset("good_ds", [self.file("other.shp", b"shape")])
+        publish(self.map)
+        publish(bad)
+        publish(good)
+        real_sha256 = download_packages._sha256
+
+        def fail_read(path):
+            if path == bad_file:
+                raise OSError("read failed")
+            return real_sha256(path)
+
+        with mock.patch.object(download_packages, "_sha256", side_effect=fail_read):
+            package = self.build()
+
+        self.assertEqual(package.state, DownloadPackage.STATE_READY, package.error)
+        self.assertIn("read failed", package.warnings)
+        names = self.archive(package).namelist()
+        self.assertFalse(any(f"datasets/{bad.pk}-" in name for name in names), names)
         self.assertIn(f"datasets/{good.pk}-good_ds/other.shp", names)
         self.assertEqual(checks.check_package(package).status, checks.INCOMPLETE)
 

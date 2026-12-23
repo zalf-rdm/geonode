@@ -64,10 +64,13 @@ URL, then an export. For a document the URL *is* the content; for a dataset an
 external original is deposited data while an export is a derivative.
 
 Layout inside the ZIP — a fetched file sits in the resource's own folder, so a
-consumer never has to care whether a document's PDF was uploaded or linked:
+consumer never has to care whether a document's PDF was uploaded or linked.
+Directory-backed `LocalAsset` locations are expanded recursively and keep their
+relative paths, so `datapackage.json` and `data/` remain siblings and nested
+files with the same basename cannot overwrite one another:
 
 ```
-datasets/<pk>-<slug>/<original files>
+datasets/<pk>-<slug>/<original files and directories>
 documents/<pk>-<slug>/<file>
 MANIFEST.txt
 ```
@@ -730,7 +733,7 @@ because visitors' downloads are failing too.
 | `geonode/zalf/api/download_package_views.py` | the two endpoints |
 | `geonode/zalf/admin.py` | the changelist, both actions, the validation page |
 | `geonode/templates/zalf/admin/` | the changelist override and the validation page |
-| `geonode/zalf/tests/test_download_packages.py` | the whole feature, 143 tests |
+| `geonode/zalf/tests/test_download_packages.py` | the whole feature, 150 tests |
 
 Client side (`geonode-mapstore-client`):
 `js/plugins/PublishDataCollection.jsx` (the dialog checkbox and the steward
