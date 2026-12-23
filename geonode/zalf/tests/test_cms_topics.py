@@ -522,7 +522,7 @@ class TestExcludedTopicFilters(TestCase):
     """Filters deliberately not offered for topics."""
 
     def test_excluded_keys_are_rejected(self):
-        for key in ("filter{featured}", "filter{regions.code.in}", "filter{author.pk.in}", "filter{date}"):
+        for key in ("filter{featured}", "filter{regions.code.in}", "filter{date}"):
             with self.subTest(key=key), self.assertRaises(ValidationError):
                 validate_filter_spec([{"key": key, "values": ["x"]}])
 
@@ -530,19 +530,23 @@ class TestExcludedTopicFilters(TestCase):
         # The exclusion is a topic-level policy, not a claim that the facet is
         # gone — the catalogue sidebar still offers these.
         keys = facet_filter_keys()
-        for key in ("filter{featured}", "filter{regions.code.in}", "filter{author.pk.in}"):
+        for key in ("filter{featured}", "filter{regions.code.in}"):
             self.assertIn(key, keys)
 
-    def test_author_is_excluded_because_it_cannot_be_executed(self):
+    def test_author_is_offered_now_that_it_can_be_executed(self):
         """
-        ResourceBaseSerializer maps `author` to source="metadata_author", which
-        is a Python property over contacts/ContactRole rather than a column, so
-        dynamic-rest cannot build an ORM path and the request 500s with
-        "metadata_author is not a valid field". `owner` is a real FK and works,
-        so it stays available.
+        `filter{author.pk.in}` used to be excluded because ResourceBaseSerializer
+        maps `author` to source="metadata_author", a Python property over
+        contacts/ContactRole rather than a column, so dynamic-rest could not
+        build an ORM path and the request 500s with "metadata_author is not a
+        valid field" (zalf-rdm/geonode#965). AuthorFilter in
+        geonode/base/api/filters.py now applies it against the contacts
+        relation, so topics may use it like `owner`.
         """
-        with self.assertRaises(ValidationError):
-            validate_filter_spec([{"key": "filter{author.pk.in}", "values": ["1000"]}])
+        self.assertEqual(
+            validate_filter_spec([{"key": "filter{author.pk.in}", "values": ["1000"]}])[0]["field"],
+            "author",
+        )
         self.assertEqual(
             validate_filter_spec([{"key": "filter{owner.pk.in}", "values": ["1000"]}])[0]["field"],
             "owner",
